@@ -1,0 +1,6 @@
+{
+  "_說明": "手動指定球員屬性,優先於數據自動判定。打者可設 factor_vs_L / factor_vs_R(對方先發是該側投手時,他真的會先發的機率;只在打者慣用手跟對方先發同側時套用)。投手可設 role('SP' 或 'RP',覆蓋最近出賽數據的判定)。新球員加一行、離隊刪掉即可。",
+  "Jake Bauers": { "factor_vs_L": 0.25 },
+  "Garrett Mitchell": { "factor_vs_L": 0.25 },
+  "Luis García Jr.": { "factor_vs_L": 0.25 }
+}

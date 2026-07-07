@@ -1,0 +1,376 @@
+"""
+mlb_data.py
+================================================================
+從 MLB 官方 Stats API 抓當天賽程、確認打線、先發投手,轉換成
+lineup_logic.py 看得懂的 MLBInfo 物件。
+
+注意:這支檔案在這個沙盒環境沒辦法直接測試(網路白名單沒開放
+statsapi.mlb.com),邏輯是照 MLB Stats API 目前公開、大家常用的
+schema 寫的,拿到你自己電腦或 GitHub Actions 上第一次跑時,
+務必先用 --debug 模式印出原始 JSON,確認欄位路徑跟這裡假設的
+一致(API 沒有正式公開文件,schema 偶爾會有細節出入)。
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import unicodedata
+from dataclasses import dataclass
+
+import requests
+
+from lineup_logic import MLBInfo, Status
+
+SCHEDULE_URL = "https://statsapi.mlb.com/api/v1/schedule"
+PLAYERS_URL = "https://statsapi.mlb.com/api/v1/sports/1/players"
+PEOPLE_URL = "https://statsapi.mlb.com/api/v1/people"
+
+# 世代後綴不參與姓名比對:Yahoo 跟 MLB 有時一邊寫 Jr. 一邊不寫
+_NAME_SUFFIXES = {"jr", "sr", "ii", "iii", "iv", "v"}
+
+
+def normalize_name(name: str) -> str:
+    """姓名正規化後再比對:去重音(Díaz→Diaz)、去大小寫、去句點、
+    去世代後綴(Jr./II)。Yahoo 跟 MLB Stats API 的姓名字串在這些
+    細節上經常不一致,完全比對會漏抓。"""
+    s = unicodedata.normalize("NFKD", name)
+    s = "".join(c for c in s if not unicodedata.combining(c))
+    s = s.replace(".", " ").lower()
+    return " ".join(p for p in s.split() if p not in _NAME_SUFFIXES)
+
+
+@dataclass
+class GameInfo:
+    game_pk: int
+    game_start_utc: dt.datetime
+    home_team: str
+    away_team: str
+    home_probable_pitcher: str | None
+    away_probable_pitcher: str | None
+    home_lineup_posted: bool
+    away_lineup_posted: bool
+    # team_abbrev -> [(player_full_name, batting_order_int), ...]
+    lineups: dict[str, list[tuple[str, int]]]
+
+
+def fetch_today_games(date_str: str) -> list[GameInfo]:
+    """date_str 格式 'YYYY-MM-DD',用的是美東日期(MLB 官方排程用的就是這個)。"""
+    params = {
+        "sportId": 1,
+        "date": date_str,
+        "hydrate": "team,probablePitcher,lineups",
+    }
+    resp = requests.get(SCHEDULE_URL, params=params, timeout=15)
+    resp.raise_for_status()
+    data = resp.json()
+
+    games: list[GameInfo] = []
+    for date_block in data.get("dates", []):
+        for g in date_block.get("games", []):
+            game_pk = g["gamePk"]
+            start_utc = dt.datetime.fromisoformat(g["gameDate"].replace("Z", "+00:00"))
+            teams = g["teams"]
+            home_team = teams["home"]["team"]["abbreviation"]
+            away_team = teams["away"]["team"]["abbreviation"]
+            home_pp = teams["home"].get("probablePitcher", {}).get("fullName")
+            away_pp = teams["away"].get("probablePitcher", {}).get("fullName")
+
+            lineups: dict[str, list[tuple[str, int]]] = {}
+            lineup_block = g.get("lineups", {})
+            home_players = lineup_block.get("homePlayers", [])
+            away_players = lineup_block.get("awayPlayers", [])
+            if home_players:
+                lineups[home_team] = [
+                    (p["fullName"], i + 1) for i, p in enumerate(home_players)
+                ]
+            if away_players:
+                lineups[away_team] = [
+                    (p["fullName"], i + 1) for i, p in enumerate(away_players)
+                ]
+
+            games.append(GameInfo(
+                game_pk=game_pk,
+                game_start_utc=start_utc,
+                home_team=home_team,
+                away_team=away_team,
+                home_probable_pitcher=home_pp,
+                away_probable_pitcher=away_pp,
+                home_lineup_posted=bool(home_players),
+                away_lineup_posted=bool(away_players),
+                lineups=lineups,
+            ))
+    return games
+
+
+# 全聯盟球員清單(id/batSide/pitchHand)一場執行只抓一次,
+# 投手角色判定、platoon 判定、先發投手左右手查詢共用
+_PLAYER_DIRECTORY_CACHE: dict[int, dict] = {}
+
+
+def _strict_norm(name: str) -> str:
+    """保留世代後綴的正規化(Jr./II 不去掉),用來解同名球員的歧義:
+    聯盟裡同時有 Luis García(投手)跟 Luis García Jr.(內野手),
+    寬鬆正規化會把兩個人疊在同一個 key 上。"""
+    s = unicodedata.normalize("NFKD", name)
+    s = "".join(c for c in s if not unicodedata.combining(c))
+    return " ".join(s.replace(".", " ").lower().split())
+
+
+def _player_directory(season: int) -> dict:
+    if season not in _PLAYER_DIRECTORY_CACHE:
+        resp = requests.get(PLAYERS_URL, params={"season": season}, timeout=30)
+        resp.raise_for_status()
+        loose: dict[str, list] = {}
+        strict: dict[str, dict] = {}
+        for p in resp.json().get("people", []):
+            loose.setdefault(normalize_name(p["fullName"]), []).append(p)
+            strict[_strict_norm(p["fullName"])] = p
+        _PLAYER_DIRECTORY_CACHE[season] = {"loose": loose, "strict": strict}
+    return _PLAYER_DIRECTORY_CACHE[season]
+
+
+def lookup_player(name: str, season: int) -> dict | None:
+    """姓名 → 球員資料(id/batSide/pitchHand)。先用嚴格比對(含 Jr.),
+    再退回寬鬆比對;寬鬆比對撞名(2 人以上)就回 None —— 寧可查無
+    資料走保守預設,也不要抓到同名的別人。"""
+    d = _player_directory(season)
+    hit = d["strict"].get(_strict_norm(name))
+    if hit:
+        return hit
+    candidates = d["loose"].get(normalize_name(name), [])
+    return candidates[0] if len(candidates) == 1 else None
+
+
+# 判斷投手角色只看最近幾次出賽 —— 全季累計會被季中轉型騙到
+# (實例:Ben Brown 季初後援、5 月中之後場場先發,全季累計卻判成 RP)
+RECENT_GAMES_FOR_ROLE = 5
+
+
+def fetch_pitcher_roles(names: list[str], season: int) -> dict[str, str]:
+    """
+    用『最近 RECENT_GAMES_FOR_ROLE 次出賽』判斷投手現在的角色,
+    回傳 {正規化姓名: 'SP' 或 'RP'}:最近出賽過半是先發就是 SP。
+
+    背景:Yahoo 上很多投手掛 SP,RP 雙資格,守備資格寫死判斷會錯;
+    全季累計數據也會被季中轉型騙到,所以用逐場紀錄只看最近的用法。
+
+    查不到 id 或當季還沒有出賽的投手不會出現在回傳裡,呼叫端自己
+    決定保守預設(建議當 RP —— TBD 不動,信任使用者的排法)。
+    """
+    if not names:
+        return {}
+
+    wanted_ids = []
+    for n in names:
+        p = lookup_player(n, season)
+        if p:
+            wanted_ids.append(p["id"])
+    if not wanted_ids:
+        return {}
+
+    resp = requests.get(PEOPLE_URL, params={
+        "personIds": ",".join(str(i) for i in wanted_ids),
+        "hydrate": f"stats(group=[pitching],type=[gameLog],season={season})",
+    }, timeout=30)
+    resp.raise_for_status()
+
+    roles: dict[str, str] = {}
+    for person in resp.json().get("people", []):
+        stats = person.get("stats", [])
+        splits = stats[0].get("splits", []) if stats else []
+        if not splits:
+            continue  # 當季沒出賽(剛升上/傷後未歸),留給呼叫端用保守預設
+        recent = sorted(splits, key=lambda s: s.get("date", ""))[-RECENT_GAMES_FOR_ROLE:]
+        starts = sum((s["stat"].get("gamesStarted", 0) or 0) for s in recent)
+        roles[normalize_name(person["fullName"])] = (
+            "SP" if starts * 2 >= len(recent) else "RP"
+        )
+    return roles
+
+
+# 聯盟平均「對左投」的打席佔比,platoon 判定的基準線。打者對左投的
+# 打席佔比明顯低於這個值,代表教練有意識地在對左投時不讓他上
+LEAGUE_SHARE_VS_LHP = 0.27
+# 樣本太小不做 platoon 判定(剛升上/傷後復出),factor 一律 1.0
+MIN_PA_FOR_PLATOON = 150
+
+
+def fetch_platoon_profiles(names: list[str], season: int) -> dict[str, dict]:
+    """
+    用當季對左/右投的打席分佈判斷打者的 platoon 傾向,回傳
+    {正規化姓名: {'bat_side', 'factor_vs_L', 'factor_vs_R'}}。
+
+    factor 的意義:對上該側先發投手時,『真的會先發』的機率折扣。
+    例如某左打對左投的打席佔比只有聯盟平均的 30%(教練幾乎不讓他
+    對左投先發),factor_vs_L ≈ 0.3;對右投則 factor_vs_R ≈ 1.0。
+    後續搭配 lineup_logic.matchup_multiplier:只在打者慣用手跟對方
+    先發投手同側時才套折扣,異側維持 1.0,跟其他 TBD 同分。
+
+    註:打席佔比會被中繼投手稀釋(platoon 球員還是會在比賽後段
+    對到左中繼),所以 factor 是偏保守的估計 —— 真正嚴格的 platoon
+    球員數值會更極端,輕微的會接近 1.0,方向永遠是對的。
+    """
+    if not names:
+        return {}
+
+    wanted = {}
+    for n in names:
+        p = lookup_player(n, season)
+        if p:
+            wanted[p["id"]] = normalize_name(n)
+    if not wanted:
+        return {}
+
+    resp = requests.get(PEOPLE_URL, params={
+        "personIds": ",".join(str(i) for i in wanted),
+        "hydrate": f"stats(group=[hitting],type=[statSplits],sitCodes=[vl,vr],season={season})",
+    }, timeout=30)
+    resp.raise_for_status()
+
+    profiles: dict[str, dict] = {}
+    for person in resp.json().get("people", []):
+        norm = wanted.get(person["id"])
+        if norm is None:
+            continue
+        bat_side = (person.get("batSide") or {}).get("code")
+        pa = {"vl": 0, "vr": 0}
+        for block in person.get("stats", []):
+            for split in block.get("splits", []):
+                code = (split.get("split") or {}).get("code")
+                if code in pa:
+                    pa[code] = split.get("stat", {}).get("plateAppearances", 0) or 0
+        total = pa["vl"] + pa["vr"]
+        if total < MIN_PA_FOR_PLATOON:
+            f_l = f_r = 1.0  # 樣本不足,不判定
+        else:
+            f_l = min(1.0, (pa["vl"] / total) / LEAGUE_SHARE_VS_LHP)
+            f_r = min(1.0, (pa["vr"] / total) / (1.0 - LEAGUE_SHARE_VS_LHP))
+        profiles[norm] = {
+            "bat_side": bat_side,
+            "factor_vs_L": round(f_l, 2),
+            "factor_vs_R": round(f_r, 2),
+            "pa_vl": pa["vl"], "pa_vr": pa["vr"],
+        }
+    return profiles
+
+
+def probable_pitcher_hand(team_abbrev: str, games: list[GameInfo], season: int) -> str | None:
+    """查某隊今天『對方先發投手』的左右手('L'/'R'),查不到回傳 None
+    (沒比賽、先發還沒公布、或名字對不到都算查不到 —— 沒把握就不要
+    亂套 platoon 折扣)。"""
+    game = next((g for g in games if team_abbrev in (g.home_team, g.away_team)), None)
+    if game is None:
+        return None
+    opposing = (game.away_probable_pitcher if team_abbrev == game.home_team
+                else game.home_probable_pitcher)
+    if not opposing:
+        return None
+    p = lookup_player(opposing, season)
+    return (p.get("pitchHand") or {}).get("code") if p else None
+
+
+def find_confirmed_anywhere(player_name: str, games: list[GameInfo]) -> MLBInfo | None:
+    """
+    不知道球員屬於哪一隊時(例如 Yahoo 頁面上 IL 球員的球隊縮寫位置
+    顯示的是 'IL10' 而不是球隊),用姓名掃過當天所有比賽的先發投手
+    跟打線,找得到就回傳 CONFIRMED_STARTER 的 MLBInfo,找不到回傳 None。
+
+    用途:IL 復出的球員往往「官方已確認先發、Yahoo 還掛著 IL 標記」,
+    這時官方確認的優先權要高於 IL 標記。
+    """
+    target = normalize_name(player_name)
+    for g in games:
+        for probable in (g.home_probable_pitcher, g.away_probable_pitcher):
+            if probable and normalize_name(probable) == target:
+                return MLBInfo(Status.CONFIRMED_STARTER, is_pitcher=True,
+                               game_start_utc=g.game_start_utc)
+        for lineup in g.lineups.values():
+            for (name, order) in lineup:
+                if normalize_name(name) == target:
+                    return MLBInfo(Status.CONFIRMED_STARTER, is_pitcher=False,
+                                   batting_order=order, game_start_utc=g.game_start_utc)
+    return None
+
+
+def build_mlb_info(
+    player_name: str,
+    team_abbrev: str,
+    is_pitcher: bool,
+    games: list[GameInfo],
+) -> MLBInfo:
+    """
+    幫某個特定球員,從當天賽程裡找出他的 MLBInfo。名字用 normalize_name()
+    正規化後比對(處理重音符號、Jr./Sr.、句點差異)。暱稱類差異
+    (例如登錄名不同)仍可能漏抓,真的要百分之百穩定,之後可改用
+    MLB person.id 對照表;正規化比對已經涵蓋絕大多數情況。
+    """
+    game = next(
+        (g for g in games if team_abbrev in (g.home_team, g.away_team)),
+        None,
+    )
+    if game is None:
+        return MLBInfo(Status.NO_GAME, is_pitcher=is_pitcher)
+
+    if is_pitcher:
+        probable = (
+            game.home_probable_pitcher if team_abbrev == game.home_team
+            else game.away_probable_pitcher
+        )
+        if probable is None:
+            return MLBInfo(Status.TBD, is_pitcher=True, game_start_utc=game.game_start_utc)
+        status = (
+            Status.CONFIRMED_STARTER
+            if normalize_name(probable) == normalize_name(player_name)
+            else Status.CONFIRMED_BENCH
+        )
+        return MLBInfo(status, is_pitcher=True, game_start_utc=game.game_start_utc)
+
+    lineup_posted = (
+        game.home_lineup_posted if team_abbrev == game.home_team
+        else game.away_lineup_posted
+    )
+    if not lineup_posted:
+        return MLBInfo(Status.TBD, is_pitcher=False, game_start_utc=game.game_start_utc)
+
+    lineup = game.lineups.get(team_abbrev, [])
+    target = normalize_name(player_name)
+    match = next((order for (name, order) in lineup if normalize_name(name) == target), None)
+    if match is None:
+        return MLBInfo(Status.CONFIRMED_BENCH, is_pitcher=False, game_start_utc=game.game_start_utc)
+    return MLBInfo(
+        Status.CONFIRMED_STARTER, is_pitcher=False,
+        batting_order=match, game_start_utc=game.game_start_utc,
+    )
+
+
+def eastern_today() -> str:
+    """MLB 賽程日以美東時間為準。台灣凌晨跑的時候,本地日期已經比美東
+    超前一天,直接用 date.today() 會抓到錯誤(未來)的賽程日。"""
+    try:
+        from zoneinfo import ZoneInfo
+        now_et = dt.datetime.now(ZoneInfo("America/New_York"))
+    except Exception:
+        # Windows 沒裝 tzdata 套件時 zoneinfo 會失敗;球季期間美東固定是
+        # 日光節約時間 UTC-4,用固定偏移當備援已經足夠準確
+        now_et = dt.datetime.now(dt.timezone(dt.timedelta(hours=-4)))
+    return now_et.date().isoformat()
+
+
+if __name__ == "__main__":
+    import sys
+
+    # Windows 主控台預設 cp950,印球員名字裡的重音字元(Sánchez)會直接崩潰
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+
+    date_str = sys.argv[1] if len(sys.argv) > 1 else eastern_today()
+    print(f"抓 {date_str} 的賽程...")
+    games = fetch_today_games(date_str)
+    print(f"共 {len(games)} 場比賽\n")
+    for g in games:
+        tw_time = g.game_start_utc + dt.timedelta(hours=8)
+        print(f"{g.away_team} @ {g.home_team}  "
+              f"{tw_time.strftime('%m/%d %H:%M')} 台灣時間")
+        print(f"  先發投手: {g.away_probable_pitcher or 'TBD'} vs "
+              f"{g.home_probable_pitcher or 'TBD'}")
+        print(f"  打線公布: 客隊={g.away_lineup_posted}  主隊={g.home_lineup_posted}")

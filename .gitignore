@@ -1,0 +1,6 @@
+# 登入憑證,絕對不能進 repo —— CI 上是從 GitHub Secret 寫出來的
+cookies.json
+oauth2.json
+
+__pycache__/
+*.pyc

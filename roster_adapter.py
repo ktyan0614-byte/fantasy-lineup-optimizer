@@ -1,0 +1,260 @@
+"""
+roster_adapter.py
+================================================================
+把 yahoo_client.YahooRosterPlayer(從 Yahoo 頁面解析出來的原始資料)
+轉換成 lineup_logic.RosterPlayer(決策引擎吃的格式),中間掛上
+mlb_data 抓到的當日賽程/打線資訊。
+
+轉換時要處理的坑(都在真實資料上驗證過):
+
+1. 球隊縮寫對照:實測發現目前 Yahoo 顯示的縮寫(ATL/CHC/CWS/KC...)
+   跟 MLB Stats API 的 abbreviation 完全一致,但保險起見仍保留一張
+   別名表處理歷史上已知的差異寫法(WAS/ARI/OAK 等)。對照不到的
+   縮寫會丟出警告而不是靜默當成 NO_GAME —— 因為 NO_GAME 會觸發
+   MUST_REPLACE,錯誤的縮寫對照等於叫程式亂換人。
+
+2. 投手角色:Yahoo 上很多投手掛 SP,RP 雙資格,但決策上兩種角色
+   完全不同 —— SP 沒被列為當日先發就等於今天沒產值(該換),
+   RP 則隨時可能上場(不該因為「不是先發投手」被換)。角色不能
+   照守備資格寫死,改用 mlb_data.fetch_pitcher_roles() 以當季
+   『先發場次是否過半』判斷;查不到數據的(剛升上的新人)保守
+   當 RP —— 寧可不動,信任使用者的排法。
+
+3. IL 標記與官方確認的優先權:IL 復出的球員往往「官方已確認
+   進打線/先發,Yahoo 還掛著 IL 標記」(尤其投手,常常確定隔天
+   先發但比賽前才正式移出 IL)。所以規則是:官方打線/先發投手
+   確認 > IL 標記 > 其他。只有在『沒有』官方確認時,IL10/IL60/
+   NA/SUSP 才視為確定缺陣。另外 Yahoo 頁面上掛 IL 標記的球員,
+   球隊縮寫的位置顯示的是 'IL10' 這種字樣(解析不到球隊),這種
+   情況用姓名掃當天所有比賽的打線/先發投手來補救。
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+from pathlib import Path
+
+from lineup_logic import MLBInfo, RosterPlayer, Status
+from mlb_data import (
+    GameInfo,
+    build_mlb_info,
+    fetch_pitcher_roles,
+    fetch_platoon_profiles,
+    find_confirmed_anywhere,
+    normalize_name,
+    probable_pitcher_hand,
+)
+from yahoo_client import RosterPage, YahooRosterPlayer
+
+# Yahoo 縮寫 → MLB Stats API abbreviation 的別名表。
+# 2026 實測 Yahoo 現行縮寫與 MLB API 一致,這張表處理的是 Yahoo
+# 歷史上用過、或改版後可能又出現的其他寫法。
+YAHOO_TO_MLB_TEAM = {
+    "WAS": "WSH",
+    "ARI": "AZ",
+    "OAK": "ATH",
+    "SAC": "ATH",   # Athletics 過渡期沙加緬度主場的可能寫法
+    "CHW": "CWS",
+    "KCR": "KC",
+    "SDP": "SD",
+    "SFG": "SF",
+    "TBR": "TB",
+    "WSN": "WSH",
+}
+
+# MLB Stats API 的 30 隊 abbreviation(從 /api/v1/teams?sportId=1 實抓),
+# 用來驗證對照結果 —— 對不上的縮寫要浮出來,不能靜默變成 NO_GAME
+MLB_TEAM_ABBREVS = {
+    "ATH", "ATL", "AZ", "BAL", "BOS", "CHC", "CIN", "CLE", "COL", "CWS",
+    "DET", "HOU", "KC", "LAA", "LAD", "MIA", "MIL", "MIN", "NYM", "NYY",
+    "PHI", "PIT", "SD", "SEA", "SF", "STL", "TB", "TEX", "TOR", "WSH",
+}
+
+# DTD 球員賽前才知道打不打,先給一半機率(對應 lineup_logic 的 WATCH 分級)
+DTD_INJURY_PRIOR = 0.5
+
+
+def map_team_abbrev(yahoo_abbrev: str) -> str | None:
+    """Yahoo 縮寫轉 MLB 縮寫,對不上回傳 None(呼叫端要警告,不要吞掉)。"""
+    abbrev = YAHOO_TO_MLB_TEAM.get(yahoo_abbrev, yahoo_abbrev)
+    return abbrev if abbrev in MLB_TEAM_ABBREVS else None
+
+
+def is_pitcher(yp: YahooRosterPlayer) -> bool:
+    """Yahoo 上投手的合法 slot 一定含 'P'(SP/RP 也都是投手 slot),
+    打者則是 Util,兩邊不會混用,拿來當投手判別很可靠。"""
+    return "P" in yp.eligible_positions
+
+
+def resolve_pitcher_role(yp: YahooRosterPlayer, pitcher_roles: dict[str, str]) -> str:
+    """判斷投手的實際角色 'SP' 或 'RP'。單一資格直接用;SP,RP 雙資格
+    查 fetch_pitcher_roles() 的數據結果;查不到保守當 RP(不動他)。"""
+    has_sp = "SP" in yp.display_positions
+    has_rp = "RP" in yp.display_positions
+    if has_sp and not has_rp:
+        return "SP"
+    if has_rp and not has_sp:
+        return "RP"
+    return pitcher_roles.get(normalize_name(yp.name), "RP")
+
+
+def to_roster_player(
+    yp: YahooRosterPlayer,
+    games: list[GameInfo],
+    pitcher_roles: dict[str, str] | None = None,
+    platoon_profiles: dict[str, dict] | None = None,
+    season: int | None = None,
+) -> RosterPlayer:
+    """單一球員的轉換。games 是 mlb_data.fetch_today_games() 的結果。"""
+    pitcher = is_pitcher(yp)
+    mlb_team = map_team_abbrev(yp.mlb_team) if yp.mlb_team else None
+    role = resolve_pitcher_role(yp, pitcher_roles or {}) if pitcher else None
+
+    # --- 第一步:先照官方資料(賽程/打線/先發投手)判斷 ---
+    if mlb_team is None:
+        # 解析不到球隊(通常是 IL 球員,縮寫位置顯示 'IL10'):
+        # 用姓名掃當天所有比賽,IL 復出當天已被官方確認的人靠這個抓到
+        info = find_confirmed_anywhere(yp.name, games)
+        if info is None:
+            if yp.current_position in ("IL", "IL+", "NA") or yp.injury_status:
+                info = MLBInfo(Status.NO_GAME, is_pitcher=pitcher, note="IL/傷兵,未獲官方確認")
+            else:
+                # 健康球員卻對照不到球隊 —— 資料問題,寧可當 TBD(維持現狀)
+                # 也不要當 NO_GAME(會觸發 MUST_REPLACE 亂換人)
+                print(f"[警告] {yp.name}: Yahoo 球隊縮寫 {yp.mlb_team!r} 對照不到 "
+                      f"MLB 縮寫,保守處理成 TBD(維持現狀)")
+                info = MLBInfo(Status.TBD, is_pitcher=pitcher,
+                               note=f"縮寫對照失敗: {yp.mlb_team!r}")
+    elif pitcher and role == "RP":
+        # RP 永遠不會出現在 probablePitcher,不能套先發投手邏輯:
+        # 有比賽就是 TBD(隨時可能後援),沒比賽才是 NO_GAME
+        game = next((g for g in games if mlb_team in (g.home_team, g.away_team)), None)
+        if game is None:
+            info = MLBInfo(Status.NO_GAME, is_pitcher=True)
+        else:
+            info = MLBInfo(Status.TBD, is_pitcher=True,
+                           game_start_utc=game.game_start_utc, note="RP,不套先發投手邏輯")
+    else:
+        info = build_mlb_info(yp.name, mlb_team, pitcher, games)
+
+    # --- 第二步:傷兵標記 overlay,官方確認的優先權最高 ---
+    if yp.injury_status and yp.injury_status != "DTD":
+        if info.status is Status.CONFIRMED_STARTER:
+            # IL 復出情境:官方已把他排進打線/先發,IL 標記只是還沒撤,
+            # 相信官方 —— 這正是「確定明天先發但還掛著 IL」的投手案例
+            info.note = (info.note + " " if info.note else "") + \
+                f"官方確認先發,忽略 {yp.injury_status} 標記"
+        else:
+            # 沒有官方確認,IL10/IL60/NA/SUSP 視為確定缺陣,
+            # 確保他絕對不會被挑去當替補(score=0)
+            info = MLBInfo(Status.NO_GAME, is_pitcher=pitcher,
+                           note=f"{yp.injury_status},未獲官方確認前視為缺陣")
+    elif yp.injury_status == "DTD" and info.status is Status.TBD:
+        info.injury_prior = DTD_INJURY_PRIOR
+        info.note = (info.note + " " if info.note else "") + "DTD"
+
+    # --- 第三步:platoon 對戰資訊,只掛在還是 TBD 的打者身上 ---
+    # 官方打線一旦公布(CONFIRMED_*),打不打已成事實,platoon 先驗失效。
+    # 對方先發投手查不到左右手時什麼都不設,matchup_multiplier 維持 1.0
+    # —— 沒把握的事不要亂加權
+    if (not pitcher and info.status is Status.TBD
+            and platoon_profiles and mlb_team and season):
+        prof = platoon_profiles.get(normalize_name(yp.name))
+        opp_hand = probable_pitcher_hand(mlb_team, games, season)
+        if prof and prof.get("bat_side") and opp_hand:
+            info.batter_hand = prof["bat_side"]
+            info.opposing_pitcher_hand = opp_hand
+            if prof["bat_side"] == opp_hand != "S":
+                factor = prof["factor_vs_L"] if opp_hand == "L" else prof["factor_vs_R"]
+                info.platoon_split_ratio = factor
+                if factor < 1.0:
+                    info.note = (info.note + " " if info.note else "") + \
+                        f"platoon:對{'左' if opp_hand == 'L' else '右'}投先發率折扣x{factor}"
+
+    return RosterPlayer(
+        player_id=yp.player_id,
+        name=yp.name,
+        mlb_team=mlb_team or (yp.mlb_team or "???"),
+        yahoo_slot=yp.current_position,
+        eligible_slots=yp.eligible_positions,
+        mlb_info=info,
+    )
+
+
+def convert_roster(page: RosterPage, games: list[GameInfo]) -> list[RosterPlayer]:
+    """整份陣容的轉換,對外主要入口。SP,RP 雙資格投手的角色與打者的
+    platoon 傾向都用當季出賽數據判定(各一次批次查詢);查詢失敗就
+    退回保守預設(雙資格當 RP、platoon 不折扣)。"""
+    season = games[0].game_start_utc.year if games else dt.date.today().year
+    overrides = load_player_overrides()
+    dual = [yp.name for yp in page.players
+            if is_pitcher(yp) and "SP" in yp.display_positions and "RP" in yp.display_positions]
+
+    pitcher_roles: dict[str, str] = {}
+    if dual:
+        try:
+            pitcher_roles = fetch_pitcher_roles(dual, season)
+        except Exception as e:
+            print(f"[警告] 投手角色數據查詢失敗({e}),雙資格投手這輪一律保守當 RP")
+        # 手動指定的角色蓋過數據判定
+        manual_roles = {n for n in overrides
+                        if overrides[n].get("role") in ("SP", "RP")}
+        for n in manual_roles:
+            pitcher_roles[n] = overrides[n]["role"]
+        for name in dual:
+            norm = normalize_name(name)
+            r = pitcher_roles.get(norm)
+            src = "手動指定" if norm in manual_roles else "最近出賽"
+            print(f"  SP,RP 雙資格角色判定: {name} → "
+                  f"{(r + '(' + src + ')') if r else 'RP(無出賽數據,保守預設)'}")
+
+    batters = [yp.name for yp in page.players if not is_pitcher(yp)]
+    platoon_profiles: dict[str, dict] = {}
+    if batters:
+        try:
+            platoon_profiles = fetch_platoon_profiles(batters, season)
+        except Exception as e:
+            print(f"[警告] platoon 數據查詢失敗({e}),這輪不套 platoon 折扣")
+
+        # 手動指定優先於數據判定:PA 佔比抓不到「只避開左先發、照樣
+        # 打左中繼」的 platoon 用法(訊號被後段打席稀釋),真正嚴格的
+        # platoon 球員由使用者在 player_overrides.json 裡直接指定
+        for norm, ov in overrides.items():
+            if not any(k in ov for k in ("bat_side", "factor_vs_L", "factor_vs_R")):
+                continue  # 純投手角色指定,跟 platoon 無關
+            prof = platoon_profiles.setdefault(norm, {
+                "bat_side": None, "factor_vs_L": 1.0, "factor_vs_R": 1.0,
+                "pa_vl": 0, "pa_vr": 0,
+            })
+            prof.update({k: v for k, v in ov.items()
+                         if k in ("bat_side", "factor_vs_L", "factor_vs_R")})
+            prof["manual"] = True
+
+        for name in batters:
+            prof = platoon_profiles.get(normalize_name(name))
+            if prof and min(prof["factor_vs_L"], prof["factor_vs_R"]) < 0.8:
+                weak = "左" if prof["factor_vs_L"] < prof["factor_vs_R"] else "右"
+                factor = min(prof["factor_vs_L"], prof["factor_vs_R"])
+                src = "手動指定" if prof.get("manual") else \
+                    f"對左{prof['pa_vl']}PA/對右{prof['pa_vr']}PA"
+                print(f"  platoon 判定: {name}({prof['bat_side'] or '?'}打)"
+                      f"對{weak}投 factor={factor}({src})")
+
+    return [to_roster_player(yp, games, pitcher_roles, platoon_profiles, season)
+            for yp in page.players]
+
+
+def load_player_overrides() -> dict[str, dict]:
+    """讀 player_overrides.json(跟程式碼放在一起,commit 進 repo)。
+    檔案不存在或格式錯誤都回空 dict,不擋主流程。"""
+    path = Path(__file__).with_name("player_overrides.json")
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return {normalize_name(k): v for k, v in data.items()
+                if not k.startswith("_") and isinstance(v, dict)}
+    except Exception as e:
+        print(f"[警告] platoon_overrides.json 解析失敗({e}),忽略")
+        return {}

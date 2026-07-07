@@ -54,6 +54,13 @@ class GameInfo:
     lineups: dict[str, list[tuple[str, int]]]
 
 
+# 這些狀態視為「這場比賽今天不會打」:球員會被當成 NO_GAME →
+# MUST_REPLACE → 換成有比賽的人。PPD 的球員 Yahoo 會解鎖,及時換掉
+# 等於多賺一場出賽(補賽是改天的事,今天他就是沒產值)。
+# 注意 Suspended(中斷保留)不算 —— 那種比賽已經開打、球員已上場。
+_NOT_PLAYING_STATES = ("Postponed", "Cancelled")
+
+
 def fetch_today_games(date_str: str) -> list[GameInfo]:
     """date_str 格式 'YYYY-MM-DD',用的是美東日期(MLB 官方排程用的就是這個)。"""
     params = {
@@ -64,7 +71,14 @@ def fetch_today_games(date_str: str) -> list[GameInfo]:
     resp = requests.get(SCHEDULE_URL, params=params, timeout=15)
     resp.raise_for_status()
     data = resp.json()
+    return parse_schedule(data)
 
+
+def parse_schedule(data: dict) -> list[GameInfo]:
+    """schedule API 回應 → GameInfo 清單。延賽/取消的比賽直接濾掉,
+    下游(防守換人、排位深度、RP 判定)自然把該隊球員當成今天沒比賽,
+    也順便消掉「原定開賽時間過後被誤判鎖定」的問題(PPD 球員在
+    Yahoo 上其實是解鎖的)。"""
     games: list[GameInfo] = []
     for date_block in data.get("dates", []):
         for g in date_block.get("games", []):
@@ -73,6 +87,12 @@ def fetch_today_games(date_str: str) -> list[GameInfo]:
             teams = g["teams"]
             home_team = teams["home"]["team"]["abbreviation"]
             away_team = teams["away"]["team"]["abbreviation"]
+
+            status = (g.get("status") or {}).get("detailedState", "")
+            if status.startswith(_NOT_PLAYING_STATES):
+                print(f"[延賽] {away_team} @ {home_team} 狀態={status},"
+                      f"視為該兩隊今天沒有比賽")
+                continue
             home_pp = teams["home"].get("probablePitcher", {}).get("fullName")
             away_pp = teams["away"].get("probablePitcher", {}).get("fullName")
 

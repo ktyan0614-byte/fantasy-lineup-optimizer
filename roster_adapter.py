@@ -188,7 +188,9 @@ def convert_roster(page: RosterPage, games: list[GameInfo]) -> list[RosterPlayer
     退回保守預設(雙資格當 RP、platoon 不折扣)。"""
     season = games[0].game_start_utc.year if games else dt.date.today().year
     overrides = load_player_overrides()
-    dual = [yp.name for yp in page.players
+    # 帶球隊縮寫做同名球員消歧(聯盟裡真的有兩個 Max Muncy)
+    dual = [(yp.name, map_team_abbrev(yp.mlb_team) if yp.mlb_team else None)
+            for yp in page.players
             if is_pitcher(yp) and "SP" in yp.display_positions and "RP" in yp.display_positions]
 
     pitcher_roles: dict[str, str] = {}
@@ -202,14 +204,15 @@ def convert_roster(page: RosterPage, games: list[GameInfo]) -> list[RosterPlayer
                         if overrides[n].get("role") in ("SP", "RP")}
         for n in manual_roles:
             pitcher_roles[n] = overrides[n]["role"]
-        for name in dual:
+        for name, _team in dual:
             norm = normalize_name(name)
             r = pitcher_roles.get(norm)
             src = "手動指定" if norm in manual_roles else "最近出賽"
             print(f"  SP,RP 雙資格角色判定: {name} → "
                   f"{(r + '(' + src + ')') if r else 'RP(無出賽數據,保守預設)'}")
 
-    batters = [yp.name for yp in page.players if not is_pitcher(yp)]
+    batters = [(yp.name, map_team_abbrev(yp.mlb_team) if yp.mlb_team else None)
+               for yp in page.players if not is_pitcher(yp)]
     platoon_profiles: dict[str, dict] = {}
     if batters:
         try:
@@ -231,7 +234,7 @@ def convert_roster(page: RosterPage, games: list[GameInfo]) -> list[RosterPlayer
                          if k in ("bat_side", "factor_vs_L", "factor_vs_R")})
             prof["manual"] = True
 
-        for name in batters:
+        for name, _team in batters:
             prof = platoon_profiles.get(normalize_name(name))
             if prof and min(prof["factor_vs_L"], prof["factor_vs_R"]) < 0.8:
                 weak = "左" if prof["factor_vs_L"] < prof["factor_vs_R"] else "右"

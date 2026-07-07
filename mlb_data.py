@@ -24,6 +24,7 @@ from lineup_logic import MLBInfo, Status
 SCHEDULE_URL = "https://statsapi.mlb.com/api/v1/schedule"
 PLAYERS_URL = "https://statsapi.mlb.com/api/v1/sports/1/players"
 PEOPLE_URL = "https://statsapi.mlb.com/api/v1/people"
+TEAMS_URL = "https://statsapi.mlb.com/api/v1/teams"
 
 # 世代後綴不參與姓名比對:Yahoo 跟 MLB 有時一邊寫 Jr. 一邊不寫
 _NAME_SUFFIXES = {"jr", "sr", "ii", "iii", "iv", "v"}
@@ -121,24 +122,55 @@ def _player_directory(season: int) -> dict:
         resp = requests.get(PLAYERS_URL, params={"season": season}, timeout=30)
         resp.raise_for_status()
         loose: dict[str, list] = {}
-        strict: dict[str, dict] = {}
+        strict: dict[str, list] = {}
         for p in resp.json().get("people", []):
             loose.setdefault(normalize_name(p["fullName"]), []).append(p)
-            strict[_strict_norm(p["fullName"])] = p
+            strict.setdefault(_strict_norm(p["fullName"]), []).append(p)
         _PLAYER_DIRECTORY_CACHE[season] = {"loose": loose, "strict": strict}
     return _PLAYER_DIRECTORY_CACHE[season]
 
 
-def lookup_player(name: str, season: int) -> dict | None:
+_TEAM_ID_ABBREV_CACHE: dict[int, dict[int, str]] = {}
+
+
+def _team_id_to_abbrev(season: int) -> dict[int, str]:
+    if season not in _TEAM_ID_ABBREV_CACHE:
+        resp = requests.get(TEAMS_URL, params={"sportId": 1, "season": season}, timeout=15)
+        resp.raise_for_status()
+        _TEAM_ID_ABBREV_CACHE[season] = {
+            t["id"]: t["abbreviation"] for t in resp.json().get("teams", [])
+        }
+    return _TEAM_ID_ABBREV_CACHE[season]
+
+
+def _pick_by_team(candidates: list, team_abbrev: str | None, season: int) -> dict | None:
+    """撞名時用所屬球隊消歧。剛好一個候選人屬於該隊才回傳,否則 None。"""
+    if not team_abbrev:
+        return None
+    id2ab = _team_id_to_abbrev(season)
+    hits = [p for p in candidates
+            if id2ab.get((p.get("currentTeam") or {}).get("id")) == team_abbrev]
+    return hits[0] if len(hits) == 1 else None
+
+
+def lookup_player(name: str, season: int, team_abbrev: str | None = None) -> dict | None:
     """姓名 → 球員資料(id/batSide/pitchHand)。先用嚴格比對(含 Jr.),
-    再退回寬鬆比對;寬鬆比對撞名(2 人以上)就回 None —— 寧可查無
-    資料走保守預設,也不要抓到同名的別人。"""
+    再退回寬鬆比對。撞名(2 人以上)時用球隊縮寫消歧 —— 聯盟裡真的有
+    fullName 一字不差的兩個人(2026:道奇左打 Max Muncy vs 運動家右打
+    Max Muncy),不消歧就會抓到別人的數據。消歧不了就回 None ——
+    寧可查無資料走保守預設,也不要用錯人的資料。"""
     d = _player_directory(season)
-    hit = d["strict"].get(_strict_norm(name))
-    if hit:
-        return hit
-    candidates = d["loose"].get(normalize_name(name), [])
-    return candidates[0] if len(candidates) == 1 else None
+    for pool in (d["strict"].get(_strict_norm(name), []),
+                 d["loose"].get(normalize_name(name), [])):
+        if len(pool) == 1:
+            return pool[0]
+        if len(pool) > 1:
+            pick = _pick_by_team(pool, team_abbrev, season)
+            if pick is None:
+                print(f"[警告] 同名球員 {name} 有 {len(pool)} 人"
+                      f"(球隊={team_abbrev or '未知'}),無法消歧,不使用其數據")
+            return pick
+    return None
 
 
 # 判斷投手角色只看最近幾次出賽 —— 全季累計會被季中轉型騙到
@@ -146,7 +178,7 @@ def lookup_player(name: str, season: int) -> dict | None:
 RECENT_GAMES_FOR_ROLE = 5
 
 
-def fetch_pitcher_roles(names: list[str], season: int) -> dict[str, str]:
+def fetch_pitcher_roles(players: list[tuple[str, str | None]], season: int) -> dict[str, str]:
     """
     用『最近 RECENT_GAMES_FOR_ROLE 次出賽』判斷投手現在的角色,
     回傳 {正規化姓名: 'SP' 或 'RP'}:最近出賽過半是先發就是 SP。
@@ -156,15 +188,19 @@ def fetch_pitcher_roles(names: list[str], season: int) -> dict[str, str]:
 
     查不到 id 或當季還沒有出賽的投手不會出現在回傳裡,呼叫端自己
     決定保守預設(建議當 RP —— TBD 不動,信任使用者的排法)。
+
+    players 是 (姓名, 球隊縮寫或None) 的清單,球隊用於同名球員消歧。
     """
-    if not names:
+    if not players:
         return {}
 
     wanted_ids = []
-    for n in names:
-        p = lookup_player(n, season)
+    id_to_norm: dict[int, str] = {}
+    for n, team in players:
+        p = lookup_player(n, season, team)
         if p:
             wanted_ids.append(p["id"])
+            id_to_norm[p["id"]] = normalize_name(n)
     if not wanted_ids:
         return {}
 
@@ -182,9 +218,10 @@ def fetch_pitcher_roles(names: list[str], season: int) -> dict[str, str]:
             continue  # 當季沒出賽(剛升上/傷後未歸),留給呼叫端用保守預設
         recent = sorted(splits, key=lambda s: s.get("date", ""))[-RECENT_GAMES_FOR_ROLE:]
         starts = sum((s["stat"].get("gamesStarted", 0) or 0) for s in recent)
-        roles[normalize_name(person["fullName"])] = (
-            "SP" if starts * 2 >= len(recent) else "RP"
-        )
+        norm = id_to_norm.get(person["id"])
+        if norm is None:
+            continue
+        roles[norm] = "SP" if starts * 2 >= len(recent) else "RP"
     return roles
 
 
@@ -195,7 +232,7 @@ LEAGUE_SHARE_VS_LHP = 0.27
 MIN_PA_FOR_PLATOON = 150
 
 
-def fetch_platoon_profiles(names: list[str], season: int) -> dict[str, dict]:
+def fetch_platoon_profiles(players: list[tuple[str, str | None]], season: int) -> dict[str, dict]:
     """
     用當季對左/右投的打席分佈判斷打者的 platoon 傾向,回傳
     {正規化姓名: {'bat_side', 'factor_vs_L', 'factor_vs_R'}}。
@@ -209,13 +246,15 @@ def fetch_platoon_profiles(names: list[str], season: int) -> dict[str, dict]:
     註:打席佔比會被中繼投手稀釋(platoon 球員還是會在比賽後段
     對到左中繼),所以 factor 是偏保守的估計 —— 真正嚴格的 platoon
     球員數值會更極端,輕微的會接近 1.0,方向永遠是對的。
+
+    players 是 (姓名, 球隊縮寫或None) 的清單,球隊用於同名球員消歧。
     """
-    if not names:
+    if not players:
         return {}
 
     wanted = {}
-    for n in names:
-        p = lookup_player(n, season)
+    for n, team in players:
+        p = lookup_player(n, season, team)
         if p:
             wanted[p["id"]] = normalize_name(n)
     if not wanted:
@@ -261,11 +300,13 @@ def probable_pitcher_hand(team_abbrev: str, games: list[GameInfo], season: int) 
     game = next((g for g in games if team_abbrev in (g.home_team, g.away_team)), None)
     if game is None:
         return None
-    opposing = (game.away_probable_pitcher if team_abbrev == game.home_team
-                else game.home_probable_pitcher)
+    if team_abbrev == game.home_team:
+        opposing, opposing_team = game.away_probable_pitcher, game.away_team
+    else:
+        opposing, opposing_team = game.home_probable_pitcher, game.home_team
     if not opposing:
         return None
-    p = lookup_player(opposing, season)
+    p = lookup_player(opposing, season, opposing_team)
     return (p.get("pitchHand") or {}).get("code") if p else None
 
 

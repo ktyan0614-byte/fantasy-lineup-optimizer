@@ -44,6 +44,7 @@ from mlb_data import (
     find_confirmed_anywhere,
     normalize_name,
     probable_pitcher_hand,
+    team_games_today,
 )
 from yahoo_client import RosterPage, YahooRosterPlayer
 
@@ -128,13 +129,14 @@ def to_roster_player(
                                note=f"縮寫對照失敗: {yp.mlb_team!r}")
     elif pitcher and role == "RP":
         # RP 永遠不會出現在 probablePitcher,不能套先發投手邏輯:
-        # 有比賽就是 TBD(隨時可能後援),沒比賽才是 NO_GAME
-        game = next((g for g in games if mlb_team in (g.home_team, g.away_team)), None)
-        if game is None:
+        # 有比賽就是 TBD(隨時可能後援),沒比賽才是 NO_GAME。
+        # 雙重賽取首場開賽當鎖定時間(Yahoo 首場開打就鎖一整天)
+        tg = team_games_today(mlb_team, games)
+        if not tg:
             info = MLBInfo(Status.NO_GAME, is_pitcher=True)
         else:
             info = MLBInfo(Status.TBD, is_pitcher=True,
-                           game_start_utc=game.game_start_utc, note="RP,不套先發投手邏輯")
+                           game_start_utc=tg[0].game_start_utc, note="RP,不套先發投手邏輯")
     else:
         info = build_mlb_info(yp.name, mlb_team, pitcher, games)
 

@@ -317,9 +317,10 @@ def probable_pitcher_hand(team_abbrev: str, games: list[GameInfo], season: int) 
     """查某隊今天『對方先發投手』的左右手('L'/'R'),查不到回傳 None
     (沒比賽、先發還沒公布、或名字對不到都算查不到 —— 沒把握就不要
     亂套 platoon 折扣)。"""
-    game = next((g for g in games if team_abbrev in (g.home_team, g.away_team)), None)
-    if game is None:
+    tg = team_games_today(team_abbrev, games)
+    if not tg:
         return None
+    game = tg[0]  # 雙重賽取首場 —— 最先鎖定的那場才是排陣決策的對象
     if team_abbrev == game.home_team:
         opposing, opposing_team = game.away_probable_pitcher, game.away_team
     else:
@@ -353,6 +354,14 @@ def find_confirmed_anywhere(player_name: str, games: list[GameInfo]) -> MLBInfo 
     return None
 
 
+def team_games_today(team_abbrev: str, games: list[GameInfo]) -> list[GameInfo]:
+    """該隊當天的所有比賽,依開賽時間排序 —— 雙重賽(doubleheader)會有兩場。"""
+    return sorted(
+        (g for g in games if team_abbrev in (g.home_team, g.away_team)),
+        key=lambda g: g.game_start_utc,
+    )
+
+
 def build_mlb_info(
     player_name: str,
     team_abbrev: str,
@@ -361,47 +370,52 @@ def build_mlb_info(
 ) -> MLBInfo:
     """
     幫某個特定球員,從當天賽程裡找出他的 MLBInfo。名字用 normalize_name()
-    正規化後比對(處理重音符號、Jr./Sr.、句點差異)。暱稱類差異
-    (例如登錄名不同)仍可能漏抓,真的要百分之百穩定,之後可改用
-    MLB person.id 對照表;正規化比對已經涵蓋絕大多數情況。
+    正規化後比對(處理重音符號、Jr./Sr.、句點差異)。
+
+    雙重賽(同隊一天兩場)的語意:
+    - 鎖定時間 = 當日「第一場」開賽 —— Yahoo 的規則是首場開打就鎖一整天;
+    - 球員出現在『任一場』已公布的打線/先發投手 → CONFIRMED_STARTER
+      (兩場擇一出賽就有產值);
+    - 只有『所有場次』的打線都公布且他都不在,才是 CONFIRMED_BENCH ——
+      沒進第一戰打線的人常常打第二戰,提早斷定缺陣會誤換掉還有機會
+      出賽的球員(沒把握就不動);
+    - 兩場都延賽才算 NO_GAME(延賽場次已在 parse_schedule 過濾)。
     """
-    game = next(
-        (g for g in games if team_abbrev in (g.home_team, g.away_team)),
-        None,
-    )
-    if game is None:
+    tg = team_games_today(team_abbrev, games)
+    if not tg:
         return MLBInfo(Status.NO_GAME, is_pitcher=is_pitcher)
 
-    if is_pitcher:
-        probable = (
-            game.home_probable_pitcher if team_abbrev == game.home_team
-            else game.away_probable_pitcher
-        )
-        if probable is None:
-            return MLBInfo(Status.TBD, is_pitcher=True, game_start_utc=game.game_start_utc)
-        status = (
-            Status.CONFIRMED_STARTER
-            if normalize_name(probable) == normalize_name(player_name)
-            else Status.CONFIRMED_BENCH
-        )
-        return MLBInfo(status, is_pitcher=True, game_start_utc=game.game_start_utc)
-
-    lineup_posted = (
-        game.home_lineup_posted if team_abbrev == game.home_team
-        else game.away_lineup_posted
-    )
-    if not lineup_posted:
-        return MLBInfo(Status.TBD, is_pitcher=False, game_start_utc=game.game_start_utc)
-
-    lineup = game.lineups.get(team_abbrev, [])
+    lock = tg[0].game_start_utc  # 首場開打即鎖定一整天
     target = normalize_name(player_name)
-    match = next((order for (name, order) in lineup if normalize_name(name) == target), None)
-    if match is None:
-        return MLBInfo(Status.CONFIRMED_BENCH, is_pitcher=False, game_start_utc=game.game_start_utc)
-    return MLBInfo(
-        Status.CONFIRMED_STARTER, is_pitcher=False,
-        batting_order=match, game_start_utc=game.game_start_utc,
-    )
+
+    if is_pitcher:
+        probables = []
+        for g in tg:
+            probables.append(g.home_probable_pitcher if team_abbrev == g.home_team
+                             else g.away_probable_pitcher)
+        for prob in probables:
+            if prob and normalize_name(prob) == target:
+                return MLBInfo(Status.CONFIRMED_STARTER, is_pitcher=True, game_start_utc=lock)
+        if all(prob is not None for prob in probables):
+            return MLBInfo(Status.CONFIRMED_BENCH, is_pitcher=True, game_start_utc=lock)
+        return MLBInfo(Status.TBD, is_pitcher=True, game_start_utc=lock)
+
+    posted_flags = []
+    for g in tg:
+        posted = g.home_lineup_posted if team_abbrev == g.home_team else g.away_lineup_posted
+        posted_flags.append(posted)
+        if posted:
+            lineup = g.lineups.get(team_abbrev, [])
+            match = next((order for (name, order) in lineup
+                          if normalize_name(name) == target), None)
+            if match is not None:
+                note = "雙重賽,任一場先發即確認" if len(tg) > 1 else ""
+                return MLBInfo(Status.CONFIRMED_STARTER, is_pitcher=False,
+                               batting_order=match, game_start_utc=lock, note=note)
+    if all(posted_flags):
+        return MLBInfo(Status.CONFIRMED_BENCH, is_pitcher=False, game_start_utc=lock)
+    note = "雙重賽,仍有場次打線未公布" if len(tg) > 1 and any(posted_flags) else ""
+    return MLBInfo(Status.TBD, is_pitcher=False, game_start_utc=lock, note=note)
 
 
 def eastern_today() -> str:

@@ -235,6 +235,7 @@ def find_replacement(
     starter: RosterPlayer,
     bench_candidates: list[RosterPlayer],
     now: dt.datetime,
+    conservative: bool = False,
 ) -> Optional[RosterPlayer]:
     """只在 starter 被判定 MUST_REPLACE 時才會被呼叫。在合格的板凳球員裡
     挑分數最高的一個,不去動其他先發者、不做全域重新指派。
@@ -247,6 +248,12 @@ def find_replacement(
         p for p in bench_candidates
         if not p.is_locked(now) and starter.yahoo_slot in p.eligible_slots
     ]
+    if conservative:
+        # 寧缺勿濫模式(比項/平均數據聯盟):替補必須是「官方打線已確認
+        # 先發」的人才上,TBD 的不賭 —— 爛替補上場反而拉低平均數據,
+        # 寧可讓洞留著
+        candidates = [p for p in candidates
+                      if p.mlb_info and p.mlb_info.status is Status.CONFIRMED_STARTER]
     if not candidates:
         return None
     best = max(candidates, key=score)
@@ -260,6 +267,7 @@ def find_chain_replacement(
     other_starters: list[RosterPlayer],
     bench_candidates: list[RosterPlayer],
     now: dt.datetime,
+    conservative: bool = False,
 ) -> Optional[tuple[RosterPlayer, RosterPlayer]]:
     """接力換人:板凳沒有 starter 守位資格的人時,看有沒有『另一個先發者
     S2 能移過來補洞、板凳再有人能補 S2 空出來的位置』。回傳 (S2, 板凳人選)。
@@ -281,6 +289,9 @@ def find_chain_replacement(
             b for b in bench_candidates
             if not b.is_locked(now) and s2.yahoo_slot in b.eligible_slots
         ]
+        if conservative:
+            cands = [b for b in cands
+                     if b.mlb_info and b.mlb_info.status is Status.CONFIRMED_STARTER]
         if not cands:
             continue
         b = max(cands, key=score)
@@ -299,7 +310,11 @@ def _reason(dropped: RosterPlayer, added: RosterPlayer, severity: Severity) -> s
     return f"[{severity.name}] {dropped.name}[{d_desc}] → {added.name}[{a_desc}]{order}"
 
 
-def optimize_lineup(roster: list[RosterPlayer], now: dt.datetime) -> list[SwapAction]:
+def optimize_lineup(
+    roster: list[RosterPlayer],
+    now: dt.datetime,
+    conservative: bool = False,
+) -> list[SwapAction]:
     """
     對外主要入口。純防守邏輯:
     1. 逐一檢查『目前先發』的球員(排除板凳/傷兵區)。
@@ -326,7 +341,7 @@ def optimize_lineup(roster: list[RosterPlayer], now: dt.datetime) -> list[SwapAc
         if severity in (Severity.HEALTHY, Severity.TRUST_PRESLEEP, Severity.WATCH):
             continue  # 不動
 
-        replacement = find_replacement(starter, bench, now)
+        replacement = find_replacement(starter, bench, now, conservative)
         if replacement is not None:
             # 這個人已經被派去補這個洞了,不能再補別的洞 —— 不移除的話,
             # 多個先發者同時出狀況時,同一個板凳球員會被指派到多個 slot
@@ -342,7 +357,7 @@ def optimize_lineup(roster: list[RosterPlayer], now: dt.datetime) -> list[SwapAc
         # 直接對換找不到人 → 試接力:借另一個先發者的守位資格搭橋,
         # 最大化上場人數(例:2B 缺陣、板凳沒二壘手,但 Util 的人吃 2B、
         # 板凳有人吃 Util)
-        chain = find_chain_replacement(starter, starters, bench, now)
+        chain = find_chain_replacement(starter, starters, bench, now, conservative)
         if chain is None:
             continue  # 真的補不了,交給外層報告提醒
         via, b = chain

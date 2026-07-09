@@ -113,11 +113,33 @@ def total_cost(assignments: list[SlotAssignment]) -> float:
     return sum(a.cost for a in assignments)
 
 
+# 各方案純風險幾乎相同時,用這個極小的搬動 tie-break 選『動最少人』的
+# 一個,純粹避免同分時亂跳(不會擋掉任何有實質效益的重排)
+_MOVE_TIEBREAK = 0.001
+
+
+def _identity_matching(starters: list[RosterPlayer], slots: list[str]) -> "dict | None":
+    """把每個先發者對應到『他目前佔的那個 slot』的指派。用來算『維持現狀』
+    的成本當基準。若有人目前的 slot 不在 slots 清單裡(理論上不該發生)
+    回傳 None,呼叫端就不套遲滯門檻。"""
+    used: set[int] = set()
+    matching: dict[int, int] = {}
+    for i, s in enumerate(starters):
+        for j, sl in enumerate(slots):
+            if j not in used and sl == s.yahoo_slot:
+                matching[i] = j
+                used.add(j)
+                break
+        else:
+            return None
+    return matching
+
+
 def optimal_slot_allocation(
     starters: list[RosterPlayer],
     bench: list[RosterPlayer],
     slots: list[str],
-    move_penalty: float = 0.0,
+    min_improvement: float = 0.20,
 ) -> list[SlotAssignment]:
     """
     輸入:今晚打算先發的球員(還沒決定誰佔哪個確切 slot)、板凳、
@@ -125,10 +147,14 @@ def optimal_slot_allocation(
          ['C','1B','2B','3B','SS','OF','OF','OF','Util','Util']。
     輸出:每個人該佔哪個 slot,讓整體『半夜補不到人』的期望風險最小。
 
-    move_penalty:穩定性偏好 —— 離開目前佔位要在決策矩陣裡多付這個
-    代價,搬動的效益必須蓋過它才會成立。避免在各方案風險幾乎同分時,
-    被鎖定時間之類的細微差異驅動而做沒有實質意義的調動。
-    (SlotAssignment.cost 記錄的是純風險,不含這個懲罰。)
+    min_improvement:遲滯門檻(穩定性偏好)。使用者睡前排好的佔位是
+    預設答案,只有當『最佳佔位』比『維持現狀』的純風險改善『超過這個
+    門檻』時才真的重排,否則原地不動回傳現狀。用純風險改善量(而非
+    搬動步數)當判準的好處:一次保護高風險球員的重排,不管要幾步接力
+    都會成立(改善量夠大);而低風險球員之間、被鎖定時間細微差異驅動的
+    微幅微調(改善量小)一律壓掉。0.20 這個值落在「低風險微調(≈0.12)」
+    與「把高風險球員移進可救援 slot(≈0.28~0.40)」之間。
+    (SlotAssignment.cost 記錄的是純風險。)
     """
     n = len(starters)
     if n != len(slots):
@@ -144,14 +170,24 @@ def optimal_slot_allocation(
             lock = s.mlb_info.game_start_utc if s.mlb_info else None
             depth = effective_bench_depth(slot, lock, bench)
             pure[i, j] = starter_risk(s) * vulnerability(depth)
-            cost[i, j] = pure[i, j] + (move_penalty if slot != s.yahoo_slot else 0.0)
+            # 只加極小 tie-break,選同分方案裡動最少人的;不擋實質重排
+            cost[i, j] = pure[i, j] + (_MOVE_TIEBREAK if slot != s.yahoo_slot else 0.0)
             depths[(i, j)] = depth
 
     row_ind, col_ind = linear_sum_assignment(cost)
+    matching = dict(zip(row_ind.tolist(), col_ind.tolist()))
+
+    # 遲滯門檻:最佳佔位沒有比『維持現狀』改善超過門檻,就原地不動
+    identity = _identity_matching(starters, slots)
+    if identity is not None:
+        opt_pure = sum(pure[i, j] for i, j in matching.items())
+        cur_pure = sum(pure[i, j] for i, j in identity.items())
+        if cur_pure - opt_pure <= min_improvement:
+            matching = identity
 
     results = []
-    for i, j in zip(row_ind, col_ind):
-        if cost[i, j] >= INFEASIBLE_COST:
+    for i, j in matching.items():
+        if pure[i, j] >= INFEASIBLE_COST:
             raise ValueError(
                 f"{starters[i].name} 沒有合法的 slot 可以指派 —— "
                 f"檢查 eligible_slots 跟 slots 清單是否對得起來(例如兩邊數量、"

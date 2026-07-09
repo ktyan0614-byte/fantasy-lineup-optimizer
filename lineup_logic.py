@@ -81,25 +81,27 @@ class RosterPlayer:
 
 @dataclass
 class SwapAction:
-    bench_player: RosterPlayer
-    starter_player: RosterPlayer
+    """一筆換人。可能是直接對換,也可能是任意長度的接力鏈。
+
+    dropped 換下板凳;incoming 從板凳拉上來;moves 是要送給 Yahoo 的
+    『最終佔位』清單 (球員, 原slot, 新slot),含 incoming 與所有沿途
+    被重貼守位標籤的橋接先發者(他們照樣先發,只是換個守位標籤)。
+    slot 是被補起來的那個洞(dropped 原本的守位),供報告顯示用。
+    """
+    dropped: RosterPlayer
+    incoming: RosterPlayer
     slot: str
+    moves: list[tuple[RosterPlayer, str, str]]
     reason: str
-    # --- 接力換人(板凳沒有洞的守位資格時,借另一個先發者的資格搭橋)---
-    # via_player 從自己的 via_from_slot 移去 slot 補洞,bench_player 再補進
-    # via_from_slot。例:2B García 缺陣、板凳沒二壘手 → Schmitt(Util→2B),
-    # Caglianone(BN→Util)。None 就是普通的同 slot 直接對換。
-    via_player: Optional[RosterPlayer] = None
-    via_from_slot: Optional[str] = None
 
     def __repr__(self) -> str:
-        if self.via_player is not None:
-            return (f"[SWAP·接力] {self.slot}: {self.starter_player.name} → 板凳, "
-                    f"{self.via_player.name} {self.via_from_slot}→{self.slot}, "
-                    f"{self.bench_player.name} → {self.via_from_slot}  ({self.reason})")
-        return (f"[SWAP] {self.slot}: "
-                f"{self.starter_player.name} → 板凳, "
-                f"{self.bench_player.name} → 先發  ({self.reason})")
+        bridges = [m for m in self.moves if m[0] is not self.incoming]
+        if not bridges:
+            return (f"[SWAP] {self.slot}: {self.dropped.name} → 板凳, "
+                    f"{self.incoming.name} → 先發  ({self.reason})")
+        chain = ", ".join(f"{p.name} {frm}→{to}" for p, frm, to in self.moves)
+        return (f"[SWAP·接力x{len(self.moves)}] {self.slot}: "
+                f"{self.dropped.name} → 板凳, {chain}  ({self.reason})")
 
 
 # ---------------------------------------------------------------------------
@@ -262,43 +264,75 @@ def find_replacement(
     return best
 
 
-def find_chain_replacement(
-    starter: RosterPlayer,
-    other_starters: list[RosterPlayer],
+def find_augmenting_replacement(
+    dead: RosterPlayer,
+    starters: list[RosterPlayer],
     bench_candidates: list[RosterPlayer],
     now: dt.datetime,
     conservative: bool = False,
-) -> Optional[tuple[RosterPlayer, RosterPlayer]]:
-    """接力換人:板凳沒有 starter 守位資格的人時,看有沒有『另一個先發者
-    S2 能移過來補洞、板凳再有人能補 S2 空出來的位置』。回傳 (S2, 板凳人選)。
+) -> Optional[tuple[RosterPlayer, list[tuple[RosterPlayer, str, str]]]]:
+    """接力換人的一般化版本:用 BFS 在守位資格的二部圖上找『最短的增廣
+    路徑』,把一名今天有比賽的板凳球員接進 dead 空出來的守位,途中只
+    重貼健康先發者的守位標籤(他們照樣先發,只是換個標籤)。
 
-    只在 find_replacement 直接對換失敗後才呼叫 —— 能一步解決就不要
-    多動一個人。S2 本身必須是健康的(MUST_REPLACE 的人移過去也是白補),
-    且雙方都還沒鎖定。淨效益條件跟直接對換一樣:上場的板凳人選分數
-    要嚴格高於被換下的 starter,否則不動。"""
-    best_pair: Optional[tuple[RosterPlayer, RosterPlayer]] = None
-    best_score = score(starter)
-    for s2 in other_starters:
-        if s2 is starter or s2.is_locked(now):
-            continue
-        if starter.yahoo_slot not in s2.eligible_slots:
-            continue
-        if evaluate_starter(s2) is Severity.MUST_REPLACE:
-            continue  # 自己都要被換的人,移過去也補不了洞
-        cands = [
-            b for b in bench_candidates
-            if not b.is_locked(now) and s2.yahoo_slot in b.eligible_slots
-        ]
-        if conservative:
-            cands = [b for b in cands
-                     if b.mlb_info and b.mlb_info.status is Status.CONFIRMED_STARTER]
-        if not cands:
-            continue
-        b = max(cands, key=score)
-        if score(b) > best_score:
-            best_pair = (s2, b)
-            best_score = score(b)
-    return best_pair
+    只在 find_replacement 直接對換失敗後才呼叫。回傳
+    (incoming_bench, moves),moves = [(球員, 原slot, 新slot), ...] 含
+    incoming 與所有橋接者;找不到回傳 None。
+
+    為什麼要任意深度:板凳最有價值的打者常常只吃 OF/Util,而缺的洞
+    是 3B/SS 這種單一守位。單層橋接(只借一個先發者)常常搭不起來
+    —— 例如板凳沒人吃 1B,但『把 1B 的人移去補 3B、Util 的人移去 1B、
+    板凳的人補 Util』這條三段鏈才接得通。BFS 保證找到最短(動最少人)
+    的一條,idempotent(每條增廣路徑都讓場上有比賽的人嚴格 +1,收斂)。
+    """
+    from collections import deque
+
+    # 可當橋接的健康先發者:非 dead、未鎖定、不是 MUST_REPLACE
+    # (自己就是壞洞的人移過去也補不了);他們今天都有比賽,重貼標籤不損失
+    movable = [s for s in starters
+               if s is not dead and not s.is_locked(now)
+               and evaluate_starter(s) is not Severity.MUST_REPLACE]
+    # 板凳候選:未鎖定、今天有產值(score > dead;dead 是 MUST_REPLACE 故 score 0)
+    bench_ok = [b for b in bench_candidates
+                if not b.is_locked(now) and score(b) > score(dead)]
+    if conservative:
+        bench_ok = [b for b in bench_ok
+                    if b.mlb_info and b.mlb_info.status is Status.CONFIRMED_STARTER]
+    if not bench_ok:
+        return None
+
+    # BFS:狀態 =「一個待填的守位 slot」+ 已被借用的橋接者 + 目前的移動鏈。
+    # 從 dead 空出來的守位開始。展開一個洞 target:
+    #   終點:板凳有人吃 target → 鏈完成(incoming 補進 target)。
+    #   延伸:某健康先發者 m(在別的 slot)吃 target → m 移過來,
+    #         m 原本的 slot 變成新的待填洞,遞迴下去。
+    start = (dead.yahoo_slot, frozenset(), [])
+    q = deque([start])
+    seen = set()
+    best_key = None      # (鏈長, -incoming分數, id)—— 純可比較,不含物件
+    best_result = None   # (incoming, 完整moves)
+
+    while q:
+        target, used, path = q.popleft()
+        for b in bench_ok:  # 終點:板凳直接吃這個洞
+            if target in b.eligible_slots:
+                full = path + [(b, "BN", target)]
+                key = (len(full), -score(b), id(b))
+                if best_key is None or key < best_key:
+                    best_key, best_result = key, (b, full)
+        for m in movable:  # 延伸:借健康先發者搭橋
+            if id(m) in used or m.yahoo_slot == target:
+                continue
+            if target not in m.eligible_slots:
+                continue
+            new_used = used | {id(m)}
+            skey = (m.yahoo_slot, new_used)
+            if skey in seen:
+                continue
+            seen.add(skey)
+            q.append((m.yahoo_slot, new_used, path + [(m, m.yahoo_slot, target)]))
+
+    return best_result
 
 
 def _reason(dropped: RosterPlayer, added: RosterPlayer, severity: Severity) -> str:
@@ -341,39 +375,38 @@ def optimize_lineup(
         if severity in (Severity.HEALTHY, Severity.TRUST_PRESLEEP, Severity.WATCH):
             continue  # 不動
 
+        hole_slot = starter.yahoo_slot
+
         replacement = find_replacement(starter, bench, now, conservative)
         if replacement is not None:
             # 這個人已經被派去補這個洞了,不能再補別的洞 —— 不移除的話,
             # 多個先發者同時出狀況時,同一個板凳球員會被指派到多個 slot
             bench.remove(replacement)
+            replacement.yahoo_slot = hole_slot
+            starter.yahoo_slot = "BN"
             actions.append(SwapAction(
-                bench_player=replacement,
-                starter_player=starter,
-                slot=starter.yahoo_slot,
+                dropped=starter, incoming=replacement, slot=hole_slot,
+                moves=[(replacement, "BN", hole_slot)],
                 reason=_reason(starter, replacement, severity),
             ))
             continue
 
-        # 直接對換找不到人 → 試接力:借另一個先發者的守位資格搭橋,
-        # 最大化上場人數(例:2B 缺陣、板凳沒二壘手,但 Util 的人吃 2B、
-        # 板凳有人吃 Util)
-        chain = find_chain_replacement(starter, starters, bench, now, conservative)
+        # 直接對換找不到人 → 試接力(任意深度的增廣路徑):借健康先發者的
+        # 守位資格搭橋,最大化上場人數(例:3B 缺陣、板凳只吃 OF/Util,
+        # 靠『1B→3B、Util→1B、板凳→Util』三段鏈把板凳打者接進來)
+        chain = find_augmenting_replacement(starter, starters, bench, now, conservative)
         if chain is None:
             continue  # 真的補不了,交給外層報告提醒
-        via, b = chain
-        bench.remove(b)
-        hole_slot = starter.yahoo_slot
-        via_from = via.yahoo_slot
-        # 更新佔位,讓同一輪後續的洞看到一致的狀態
-        via.yahoo_slot = hole_slot
-        b.yahoo_slot = via_from
+        incoming, moves = chain
+        bench.remove(incoming)
+        starter.yahoo_slot = "BN"
+        # 套用整條鏈的最終佔位,讓同一輪後續的洞看到一致的狀態
+        for pl, _frm, to in moves:
+            pl.yahoo_slot = to
+        bridges = " / ".join(f"{p.name} {frm}→{to}" for p, frm, to in moves if p is not incoming)
         actions.append(SwapAction(
-            bench_player=b,
-            starter_player=starter,
-            slot=hole_slot,
-            reason=_reason(starter, b, severity) + f"(接力:{via.name} {via_from}→{hole_slot})",
-            via_player=via,
-            via_from_slot=via_from,
+            dropped=starter, incoming=incoming, slot=hole_slot, moves=moves,
+            reason=_reason(starter, incoming, severity) + f"(接力:{bridges})",
         ))
 
     return actions
@@ -451,6 +484,6 @@ if __name__ == "__main__":
         print(" ", act)
 
     assert len(actions) == 1, "應該只有 Muncy 那筆換人,其餘都不該被動到"
-    assert actions[0].starter_player.name == "Max Muncy"
+    assert actions[0].dropped.name == "Max Muncy"
     print("\n✓ 驗證通過:只換了 Muncy,weak_of / dtd_starter 都被正確地『放著不動』,"
           "no_game_ss 因為板凳沒合格替補而靜默跳過(這就是還沒處理的 TODO)。")

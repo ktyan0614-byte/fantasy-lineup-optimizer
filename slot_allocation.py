@@ -139,7 +139,7 @@ def optimal_slot_allocation(
     starters: list[RosterPlayer],
     bench: list[RosterPlayer],
     slots: list[str],
-    min_improvement: float = 0.20,
+    min_improvement: float = 0.05,
 ) -> list[SlotAssignment]:
     """
     輸入:今晚打算先發的球員(還沒決定誰佔哪個確切 slot)、板凳、
@@ -152,8 +152,10 @@ def optimal_slot_allocation(
     門檻』時才真的重排,否則原地不動回傳現狀。用純風險改善量(而非
     搬動步數)當判準的好處:一次保護高風險球員的重排,不管要幾步接力
     都會成立(改善量夠大);而低風險球員之間、被鎖定時間細微差異驅動的
-    微幅微調(改善量小)一律壓掉。0.20 這個值落在「低風險微調(≈0.12)」
-    與「把高風險球員移進可救援 slot(≈0.28~0.40)」之間。
+    微幅微調(改善量小)一律壓掉。門檻設 0.05 只是濾掉「低於一個風險
+    量子」的雜訊(如低風險球員深度 2→3 這種無意義差異);搬動守位對
+    分數零成本(同一批人還先發即可),不需要更高的門檻——只要 >0 配上
+    下面的極小 tie-break 就能防同狀態互換。
     (SlotAssignment.cost 記錄的是純風險。)
     """
     n = len(starters)

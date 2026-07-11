@@ -189,6 +189,14 @@ def matchup_multiplier(info: MLBInfo) -> float:
     return 1.0
 
 
+# 打者「不在先發打線」的代打期望值。不在打線 ≠ 不會上場 —— 代打/代跑/
+# 守備替補很常見,期望還有零點幾個打席;而 NO_GAME(沒比賽/延賽)是
+# 確定的 0。這個差距讓『PPD 的先發者』會被『可能代打的板凳打者』換掉
+# (0 < 1.0),反向則不會(NO_GAME 板凳 0 分,嚴格更高才換)。
+# 只適用打者:沒被列為當日先發的純 SP 是真的不會上場,維持 0。
+PINCH_HIT_SCORE = 1.0
+
+
 def score(player: RosterPlayer) -> float:
     """
     score = P(今天先發) x 先發後的期望產值
@@ -196,10 +204,16 @@ def score(player: RosterPlayer) -> float:
     期望產值目前只用『棒次』當代理變數(棒次越前面代表打席數越多),
     乘上 platoon 對戰折扣。之後想加對戰投手歷史數據、公園因素、
     近況熱度都直接疊加在 base 這個係數上就好,不用動 prob_starts 那段。
+
+    例外:打者的 CONFIRMED_BENCH 回傳小額代打期望值(見 PINCH_HIT_SCORE),
+    高於 NO_GAME 的 0 —— 延賽的人該讓位給可能代打的人,反之不換。
     """
     info = player.mlb_info
     if info is None:
         return -1.0  # 完全查不到資料,當最差處理
+
+    if info.status is Status.CONFIRMED_BENCH and not info.is_pitcher:
+        return PINCH_HIT_SCORE
 
     p = prob_starts(player)
 

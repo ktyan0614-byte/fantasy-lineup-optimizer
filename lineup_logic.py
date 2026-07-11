@@ -173,7 +173,11 @@ def prob_starts(player: RosterPlayer) -> float:
         return 1.0
     if info.status in (Status.CONFIRMED_BENCH, Status.NO_GAME):
         return 0.0
-    # TBD
+    # TBD:先發投手處於 TBD 常常是「原訂先發賽前受傷撤下、球隊改用他頂替
+    # 救火」的真實機會(實例:Ohtani 賽前膝傷 → 道奇 probable 變 None →
+    # 同隊 SP 有機會頂上),所以 TBD SP 照樣給機率、可被拉上來。單看資料
+    # 分不出「原本就沒排」vs「排了又撤」,而白換的成本很低(守位換人不
+    # 扣交易次數、不影響分數),故不特別壓低 —— 沿用一般 TBD 的估計。
     return max(0.0, min(1.0, info.injury_prior * info.historical_start_rate))
 
 

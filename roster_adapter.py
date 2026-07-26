@@ -75,6 +75,16 @@ MLB_TEAM_ABBREVS = {
 # DTD 球員賽前才知道打不打,先給一半機率(對應 lineup_logic 的 WATCH 分級)
 DTD_INJURY_PRIOR = 0.5
 
+# IL/NA/SUSP 但打線還沒公布時的先驗機率。這些狀態「可能在賽前解除」
+# (傷癒歸隊、從小聯盟升上來、禁賽結束),不是確定缺陣 —— 但機率很低。
+# 給一個很低的先驗會同時達成三件事:
+#   1. evaluate_starter → WATCH(還在觀察,不急著換掉他)
+#   2. slot_allocation 的 starter_risk 很高 → 賽前排位會把他移到
+#      板凳深度大、好替換的位置
+#   3. score 很低 → 除非沒有更好的人,不會被從板凳拉進先發
+# 等打線公布、確定他不在裡面(CONFIRMED_BENCH)才會真的換掉。
+INACTIVE_PRIOR = 0.1
+
 
 def map_team_abbrev(yahoo_abbrev: str) -> str | None:
     """Yahoo 縮寫轉 MLB 縮寫,對不上回傳 None(呼叫端要警告,不要吞掉)。"""
@@ -147,11 +157,16 @@ def to_roster_player(
             # 相信官方 —— 這正是「確定明天先發但還掛著 IL」的投手案例
             info.note = (info.note + " " if info.note else "") + \
                 f"官方確認先發,忽略 {yp.injury_status} 標記"
-        else:
-            # 沒有官方確認,IL10/IL60/NA/SUSP 視為確定缺陣,
-            # 確保他絕對不會被挑去當替補(score=0)
-            info = MLBInfo(Status.NO_GAME, is_pitcher=pitcher,
-                           note=f"{yp.injury_status},未獲官方確認前視為缺陣")
+        elif info.status is Status.TBD:
+            # 球隊今天有比賽、打線還沒公布:IL/NA/SUSP 可能在賽前解除
+            # (傷癒歸隊、小聯盟升上來),不能當成確定缺陣。給極低先驗 →
+            # 觀察不換、賽前排位視為高風險移到好替換的位置、也幾乎不會
+            # 被拉進先發。等打線公布確定他不在(CONFIRMED_BENCH)才換掉。
+            info.injury_prior = INACTIVE_PRIOR
+            info.note = (info.note + " " if info.note else "") + \
+                f"{yp.injury_status}(可能賽前解除,高風險觀察)"
+        # status 已是 NO_GAME(球隊沒比賽)或 CONFIRMED_BENCH(打線公布
+        # 沒有他)時維持原判 —— 那些本來就是確定沒產值
     elif yp.injury_status == "DTD" and info.status is Status.TBD:
         info.injury_prior = DTD_INJURY_PRIOR
         info.note = (info.note + " " if info.note else "") + "DTD"

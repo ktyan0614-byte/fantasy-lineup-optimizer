@@ -42,6 +42,7 @@ from mlb_data import (
     fetch_pitcher_roles,
     fetch_platoon_profiles,
     find_confirmed_anywhere,
+    lookup_player,
     normalize_name,
     probable_pitcher_hand,
     team_games_today,
@@ -149,6 +150,18 @@ def to_roster_player(
                            game_start_utc=tg[0].game_start_utc, note="RP,不套先發投手邏輯")
     else:
         info = build_mlb_info(yp.name, mlb_team, pitcher, games)
+        # 防護網:判成「確定不在打線」之前,先確認這個名字真的對得到
+        # MLB 名冊。對不到就代表「不在打線」這個結論不可信(可能只是
+        # 姓名寫法對不上),保守退回 TBD —— 誤判成缺陣會把真正先發的
+        # 球員換下來(實例:Yahoo 把掛 DTD 徽章的球員名字縮寫成
+        # 'V. Guerrero Jr.',比對不到就誤判他沒先發)。
+        if (info.status is Status.CONFIRMED_BENCH and season
+                and lookup_player(yp.name, season, mlb_team) is None):
+            print(f"[警告] {yp.name}({mlb_team})在 MLB 名冊查無此人,"
+                  f"「不在打線」的判定不可信,保守處理成 TBD(維持現狀)")
+            info = MLBInfo(Status.TBD, is_pitcher=pitcher,
+                           game_start_utc=info.game_start_utc,
+                           note=f"MLB 名冊對不到姓名,保守維持現狀")
 
     # --- 第二步:傷兵標記 overlay,官方確認的優先權最高 ---
     if yp.injury_status and yp.injury_status != "DTD":

@@ -33,11 +33,37 @@ _NAME_SUFFIXES = {"jr", "sr", "ii", "iii", "iv", "v"}
 def normalize_name(name: str) -> str:
     """姓名正規化後再比對:去重音(Díaz→Diaz)、去大小寫、去句點、
     去世代後綴(Jr./II)。Yahoo 跟 MLB Stats API 的姓名字串在這些
-    細節上經常不一致,完全比對會漏抓。"""
+    細節上經常不一致,完全比對會漏抓。
+
+    後綴只從『結尾』剝除 —— 開頭的單字母是名字縮寫,不是世代後綴。
+    (實例:Yahoo 在球員掛 DTD 徽章時會把名字縮寫成 'V. Guerrero Jr.',
+    若把開頭的 'V' 當成羅馬數字五剝掉,整個名字只剩 'guerrero',
+    會比對不到 MLB 的 'Vladimir Guerrero Jr.' 而誤判成不在打線裡。)"""
     s = unicodedata.normalize("NFKD", name)
     s = "".join(c for c in s if not unicodedata.combining(c))
-    s = s.replace(".", " ").lower()
-    return " ".join(p for p in s.split() if p not in _NAME_SUFFIXES)
+    parts = s.replace(".", " ").lower().split()
+    while len(parts) > 1 and parts[-1] in _NAME_SUFFIXES:
+        parts.pop()
+    return " ".join(parts)
+
+
+def names_match(a: str, b: str) -> bool:
+    """兩個姓名是否指同一人,容忍『名字被縮寫成首字母』。
+
+    Yahoo 的陣容頁在球員掛狀態徽章(DTD 等)時會把名字縮寫
+    ('V. Guerrero Jr.'),但 MLB API 一律是全名。規則:姓必須完全
+    相同;名只要有一邊是單字母,就比對首字母是否一致。
+    """
+    na, nb = normalize_name(a).split(), normalize_name(b).split()
+    if not na or not nb:
+        return False
+    if na == nb:
+        return True
+    if na[-1] != nb[-1]:
+        return False  # 姓不同,直接否定
+    if len(na[0]) == 1 or len(nb[0]) == 1:
+        return na[0][0] == nb[0][0]
+    return False
 
 
 @dataclass
@@ -190,6 +216,16 @@ def lookup_player(name: str, season: int, team_abbrev: str | None = None) -> dic
                 print(f"[警告] 同名球員 {name} 有 {len(pool)} 人"
                       f"(球隊={team_abbrev or '未知'}),無法消歧,不使用其數據")
             return pick
+
+    # 索引查不到:可能是名字被縮寫成首字母(Yahoo 在球員掛狀態徽章時
+    # 會這樣顯示)。掃全目錄做「姓相同 + 名首字母相同」的比對,再用
+    # 球隊消歧;仍不唯一就放棄(寧可沒資料,也不要抓到別人)
+    fuzzy = [p for pool in d["loose"].values() for p in pool
+             if names_match(name, p["fullName"])]
+    if len(fuzzy) == 1:
+        return fuzzy[0]
+    if len(fuzzy) > 1:
+        return _pick_by_team(fuzzy, team_abbrev, season)
     return None
 
 
@@ -340,15 +376,14 @@ def find_confirmed_anywhere(player_name: str, games: list[GameInfo]) -> MLBInfo 
     用途:IL 復出的球員往往「官方已確認先發、Yahoo 還掛著 IL 標記」,
     這時官方確認的優先權要高於 IL 標記。
     """
-    target = normalize_name(player_name)
     for g in games:
         for probable in (g.home_probable_pitcher, g.away_probable_pitcher):
-            if probable and normalize_name(probable) == target:
+            if probable and names_match(probable, player_name):
                 return MLBInfo(Status.CONFIRMED_STARTER, is_pitcher=True,
                                game_start_utc=g.game_start_utc)
         for lineup in g.lineups.values():
             for (name, order) in lineup:
-                if normalize_name(name) == target:
+                if names_match(name, player_name):
                     return MLBInfo(Status.CONFIRMED_STARTER, is_pitcher=False,
                                    batting_order=order, game_start_utc=g.game_start_utc)
     return None
@@ -386,7 +421,6 @@ def build_mlb_info(
         return MLBInfo(Status.NO_GAME, is_pitcher=is_pitcher)
 
     lock = tg[0].game_start_utc  # 首場開打即鎖定一整天
-    target = normalize_name(player_name)
 
     if is_pitcher:
         probables = []
@@ -394,7 +428,7 @@ def build_mlb_info(
             probables.append(g.home_probable_pitcher if team_abbrev == g.home_team
                              else g.away_probable_pitcher)
         for prob in probables:
-            if prob and normalize_name(prob) == target:
+            if prob and names_match(prob, player_name):
                 return MLBInfo(Status.CONFIRMED_STARTER, is_pitcher=True, game_start_utc=lock)
         if all(prob is not None for prob in probables):
             return MLBInfo(Status.CONFIRMED_BENCH, is_pitcher=True, game_start_utc=lock)
@@ -407,7 +441,7 @@ def build_mlb_info(
         if posted:
             lineup = g.lineups.get(team_abbrev, [])
             match = next((order for (name, order) in lineup
-                          if normalize_name(name) == target), None)
+                          if names_match(name, player_name)), None)
             if match is not None:
                 note = "雙重賽,任一場先發即確認" if len(tg) > 1 else ""
                 return MLBInfo(Status.CONFIRMED_STARTER, is_pitcher=False,

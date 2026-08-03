@@ -212,6 +212,31 @@ def to_roster_player(
     )
 
 
+# 空位置用的假球員 id 前綴 —— 這種「球員」不存在於 Yahoo,送出換人時
+# 絕對不能把它寫進表單(見 run_bot 的 EMPTY_SLOT_PREFIX 過濾)
+EMPTY_SLOT_PREFIX = "__EMPTY__"
+
+
+def empty_slot_players(page: RosterPage) -> list[RosterPlayer]:
+    """把「沒有球員的先發位置」變成合成球員,讓決策層看得到這些洞。
+
+    給 NO_GAME(score 0)的用意:空位本來就是保證 0 分,而換人規則要求
+    「替補分數嚴格高於被換下者」,所以只有真的有產值(score > 0)的板凳
+    球員才會被填進來 —— 不會拿一個同樣沒比賽的人來填,徒增無意義異動。
+    """
+    return [
+        RosterPlayer(
+            player_id=f"{EMPTY_SLOT_PREFIX}{i}",
+            name=f"(空位 {slot})",
+            mlb_team="—",
+            yahoo_slot=slot,
+            eligible_slots=[slot],
+            mlb_info=MLBInfo(Status.NO_GAME, note="先發位置沒有球員"),
+        )
+        for i, slot in enumerate(page.empty_slots)
+    ]
+
+
 def convert_roster(page: RosterPage, games: list[GameInfo]) -> list[RosterPlayer]:
     """整份陣容的轉換,對外主要入口。SP,RP 雙資格投手的角色與打者的
     platoon 傾向都用當季出賽數據判定(各一次批次查詢);查詢失敗就
@@ -274,8 +299,13 @@ def convert_roster(page: RosterPage, games: list[GameInfo]) -> list[RosterPlayer
                 print(f"  platoon 判定: {name}({prof['bat_side'] or '?'}打)"
                       f"對{weak}投 factor={factor}({src})")
 
-    return [to_roster_player(yp, games, pitcher_roles, platoon_profiles, season)
-            for yp in page.players]
+    roster = [to_roster_player(yp, games, pitcher_roles, platoon_profiles, season)
+              for yp in page.players]
+    # 把「沒有球員的先發位置」也放進名單,讓決策層當成待補的洞處理
+    empties = empty_slot_players(page)
+    if empties:
+        print(f"  空的先發位置: {', '.join(p.yahoo_slot for p in empties)}(會嘗試補人)")
+    return roster + empties
 
 
 def load_player_overrides() -> dict[str, dict]:

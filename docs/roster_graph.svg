@@ -1,0 +1,163 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="616" viewBox="0 0 960 616" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="235.0" y="26" text-anchor="middle" font-size="15" font-weight="600" fill="#222">守位資格二部圖(實線=目前佔位,虛線=有資格)</text>
+<line x1="90" y1="58" x2="300" y2="454" stroke="#9aa" stroke-width="1.2" stroke-dasharray="5,4"/>
+<line x1="90" y1="146" x2="300" y2="190" stroke="#9aa" stroke-width="1.2" stroke-dasharray="5,4"/>
+<line x1="90" y1="190" x2="300" y2="498" stroke="#9aa" stroke-width="1.2" stroke-dasharray="5,4"/>
+<line x1="90" y1="234" x2="300" y2="498" stroke="#9aa" stroke-width="1.2" stroke-dasharray="5,4"/>
+<line x1="90" y1="102" x2="300" y2="146" stroke="#9aa" stroke-width="1.2" stroke-dasharray="5,4"/>
+<line x1="90" y1="102" x2="300" y2="322" stroke="#9aa" stroke-width="1.2" stroke-dasharray="5,4"/>
+<line x1="90" y1="102" x2="300" y2="542" stroke="#9aa" stroke-width="1.2" stroke-dasharray="5,4"/>
+<line x1="90" y1="278" x2="300" y2="102" stroke="#9aa" stroke-width="1.2" stroke-dasharray="5,4"/>
+<line x1="90" y1="278" x2="300" y2="190" stroke="#9aa" stroke-width="1.2" stroke-dasharray="5,4"/>
+<line x1="90" y1="278" x2="300" y2="542" stroke="#9aa" stroke-width="1.2" stroke-dasharray="5,4"/>
+<line x1="90" y1="410" x2="300" y2="498" stroke="#9aa" stroke-width="1.2" stroke-dasharray="5,4"/>
+<line x1="90" y1="454" x2="300" y2="542" stroke="#9aa" stroke-width="1.2" stroke-dasharray="5,4"/>
+<line x1="90" y1="58" x2="300" y2="58" stroke="#333" stroke-width="2.2"/>
+<line x1="90" y1="102" x2="300" y2="102" stroke="#333" stroke-width="2.2"/>
+<line x1="90" y1="146" x2="300" y2="146" stroke="#333" stroke-width="2.2"/>
+<line x1="90" y1="190" x2="300" y2="190" stroke="#333" stroke-width="2.2"/>
+<line x1="90" y1="234" x2="300" y2="234" stroke="#333" stroke-width="2.2"/>
+<line x1="90" y1="278" x2="300" y2="278" stroke="#333" stroke-width="2.2"/>
+<line x1="90" y1="322" x2="300" y2="322" stroke="#333" stroke-width="2.2"/>
+<line x1="90" y1="366" x2="300" y2="366" stroke="#333" stroke-width="2.2"/>
+<line x1="90" y1="410" x2="300" y2="410" stroke="#333" stroke-width="2.2"/>
+<line x1="90" y1="454" x2="300" y2="454" stroke="#333" stroke-width="2.2"/>
+<rect x="34" y="44" width="56" height="28" rx="6" fill="#e8eefc" stroke="#5b6fb5" stroke-width="1.4"/>
+<text x="62.0" y="63" text-anchor="middle" font-size="13" font-weight="600" fill="#222">C</text>
+<rect x="34" y="88" width="56" height="28" rx="6" fill="#e8eefc" stroke="#5b6fb5" stroke-width="1.4"/>
+<text x="62.0" y="107" text-anchor="middle" font-size="13" font-weight="600" fill="#222">1B</text>
+<rect x="34" y="132" width="56" height="28" rx="6" fill="#e8eefc" stroke="#5b6fb5" stroke-width="1.4"/>
+<text x="62.0" y="151" text-anchor="middle" font-size="13" font-weight="600" fill="#222">2B</text>
+<rect x="34" y="176" width="56" height="28" rx="6" fill="#e8eefc" stroke="#5b6fb5" stroke-width="1.4"/>
+<text x="62.0" y="195" text-anchor="middle" font-size="13" font-weight="600" fill="#222">3B</text>
+<rect x="34" y="220" width="56" height="28" rx="6" fill="#e8eefc" stroke="#5b6fb5" stroke-width="1.4"/>
+<text x="62.0" y="239" text-anchor="middle" font-size="13" font-weight="600" fill="#222">SS</text>
+<rect x="34" y="264" width="56" height="28" rx="6" fill="#e8eefc" stroke="#5b6fb5" stroke-width="1.4"/>
+<text x="62.0" y="283" text-anchor="middle" font-size="13" font-weight="600" fill="#222">OF</text>
+<rect x="34" y="308" width="56" height="28" rx="6" fill="#e8eefc" stroke="#5b6fb5" stroke-width="1.4"/>
+<text x="62.0" y="327" text-anchor="middle" font-size="13" font-weight="600" fill="#222">OF</text>
+<rect x="34" y="352" width="56" height="28" rx="6" fill="#e8eefc" stroke="#5b6fb5" stroke-width="1.4"/>
+<text x="62.0" y="371" text-anchor="middle" font-size="13" font-weight="600" fill="#222">OF</text>
+<rect x="34" y="396" width="56" height="28" rx="6" fill="#e8eefc" stroke="#5b6fb5" stroke-width="1.4"/>
+<text x="62.0" y="415" text-anchor="middle" font-size="13" font-weight="600" fill="#222">Util</text>
+<rect x="34" y="440" width="56" height="28" rx="6" fill="#e8eefc" stroke="#5b6fb5" stroke-width="1.4"/>
+<text x="62.0" y="459" text-anchor="middle" font-size="13" font-weight="600" fill="#222">Util</text>
+<rect x="300" y="44" width="150" height="28" rx="6" fill="#f4f4f4" stroke="#888" stroke-width="1.4"/>
+<text x="308" y="63" font-size="13" fill="#222">Moreno</text>
+<text x="442" y="63" text-anchor="end" font-size="11" fill="#666">C</text>
+<rect x="300" y="88" width="150" height="28" rx="6" fill="#f4f4f4" stroke="#888" stroke-width="1.4"/>
+<text x="308" y="107" font-size="13" fill="#222">Schwarber</text>
+<text x="442" y="107" text-anchor="end" font-size="11" fill="#666">1B,OF</text>
+<rect x="300" y="132" width="150" height="28" rx="6" fill="#f4f4f4" stroke="#888" stroke-width="1.4"/>
+<text x="308" y="151" font-size="13" fill="#222">García Jr.</text>
+<text x="442" y="151" text-anchor="end" font-size="11" fill="#666">1B,2B</text>
+<rect x="300" y="176" width="150" height="28" rx="6" fill="#f4f4f4" stroke="#888" stroke-width="1.4"/>
+<text x="308" y="195" font-size="13" fill="#222">Gelof</text>
+<text x="442" y="195" text-anchor="end" font-size="11" fill="#666">2B,3B,OF</text>
+<rect x="300" y="220" width="150" height="28" rx="6" fill="#f4f4f4" stroke="#888" stroke-width="1.4"/>
+<text x="308" y="239" font-size="13" fill="#222">Betts</text>
+<text x="442" y="239" text-anchor="end" font-size="11" fill="#666">SS</text>
+<rect x="300" y="264" width="150" height="28" rx="6" fill="#f4f4f4" stroke="#888" stroke-width="1.4"/>
+<text x="308" y="283" font-size="13" fill="#222">Trout</text>
+<text x="442" y="283" text-anchor="end" font-size="11" fill="#666">OF</text>
+<rect x="300" y="308" width="150" height="28" rx="6" fill="#f4f4f4" stroke="#888" stroke-width="1.4"/>
+<text x="308" y="327" font-size="13" fill="#222">Bauers</text>
+<text x="442" y="327" text-anchor="end" font-size="11" fill="#666">1B,OF</text>
+<rect x="300" y="352" width="150" height="28" rx="6" fill="#f4f4f4" stroke="#888" stroke-width="1.4"/>
+<text x="308" y="371" font-size="13" fill="#222">Hernández</text>
+<text x="442" y="371" text-anchor="end" font-size="11" fill="#666">OF</text>
+<rect x="300" y="396" width="150" height="28" rx="6" fill="#f4f4f4" stroke="#888" stroke-width="1.4"/>
+<text x="308" y="415" font-size="13" fill="#222">McCarthy</text>
+<text x="442" y="415" text-anchor="end" font-size="11" fill="#666">OF</text>
+<rect x="300" y="440" width="150" height="28" rx="6" fill="#f4f4f4" stroke="#888" stroke-width="1.4"/>
+<text x="308" y="459" font-size="13" fill="#222">Jensen</text>
+<text x="442" y="459" text-anchor="end" font-size="11" fill="#666">C</text>
+<rect x="300" y="484" width="150" height="28" rx="6" fill="#fff6d6" stroke="#c9a227" stroke-width="1.4"/>
+<text x="308" y="503" font-size="13" fill="#222">Bichette</text>
+<text x="442" y="503" text-anchor="end" font-size="11" fill="#666">3B,SS</text>
+<rect x="300" y="528" width="150" height="28" rx="6" fill="#fff6d6" stroke="#c9a227" stroke-width="1.4"/>
+<text x="308" y="547" font-size="13" fill="#222">Caglianone</text>
+<text x="442" y="547" text-anchor="end" font-size="11" fill="#666">1B,OF</text>
+<text x="16" y="574" font-size="12" fill="#444">Util 接受任何打者;為可讀性只畫兩條後面用到的 Util 虛線。</text>
+<text x="16" y="590" font-size="12" fill="#444">黃底 = 板凳。</text>
+<text x="725.0" y="26" text-anchor="middle" font-size="15" font-weight="600" fill="#222">2B 與 C 同時出洞:兩條增廣路徑(貪婪法 0 補、增廣路徑 2 補)</text>
+<line x1="580" y1="234" x2="790" y2="498" stroke="#9aa" stroke-width="1.2" stroke-dasharray="5,4"/>
+<line x1="580" y1="102" x2="790" y2="146" stroke="#9aa" stroke-width="1.2" stroke-dasharray="5,4"/>
+<line x1="580" y1="102" x2="790" y2="322" stroke="#9aa" stroke-width="1.2" stroke-dasharray="5,4"/>
+<line x1="580" y1="102" x2="790" y2="542" stroke="#9aa" stroke-width="1.2" stroke-dasharray="5,4"/>
+<line x1="580" y1="278" x2="790" y2="102" stroke="#9aa" stroke-width="1.2" stroke-dasharray="5,4"/>
+<line x1="580" y1="278" x2="790" y2="190" stroke="#9aa" stroke-width="1.2" stroke-dasharray="5,4"/>
+<line x1="580" y1="278" x2="790" y2="542" stroke="#9aa" stroke-width="1.2" stroke-dasharray="5,4"/>
+<line x1="580" y1="410" x2="790" y2="498" stroke="#9aa" stroke-width="1.2" stroke-dasharray="5,4"/>
+<line x1="580" y1="190" x2="790" y2="190" stroke="#9aa" stroke-width="1.2" stroke-dasharray="5,4"/>
+<line x1="580" y1="454" x2="790" y2="454" stroke="#9aa" stroke-width="1.2" stroke-dasharray="5,4"/>
+<line x1="580" y1="102" x2="790" y2="102" stroke="#333" stroke-width="2.2"/>
+<line x1="580" y1="234" x2="790" y2="234" stroke="#333" stroke-width="2.2"/>
+<line x1="580" y1="278" x2="790" y2="278" stroke="#333" stroke-width="2.2"/>
+<line x1="580" y1="322" x2="790" y2="322" stroke="#333" stroke-width="2.2"/>
+<line x1="580" y1="366" x2="790" y2="366" stroke="#333" stroke-width="2.2"/>
+<line x1="580" y1="410" x2="790" y2="410" stroke="#333" stroke-width="2.2"/>
+<line x1="580" y1="146" x2="790" y2="190" stroke="#d35400" stroke-width="3.2"/>
+<line x1="580" y1="190" x2="790" y2="498" stroke="#d35400" stroke-width="3.2"/>
+<line x1="580" y1="58" x2="790" y2="454" stroke="#1f77b4" stroke-width="3.2"/>
+<line x1="580" y1="454" x2="790" y2="542" stroke="#1f77b4" stroke-width="3.2"/>
+<rect x="524" y="44" width="56" height="28" rx="6" fill="#fde2e2" stroke="#c0392b" stroke-width="1.4"/>
+<text x="552.0" y="63" text-anchor="middle" font-size="13" font-weight="600" fill="#222">C</text>
+<rect x="524" y="88" width="56" height="28" rx="6" fill="#e8eefc" stroke="#5b6fb5" stroke-width="1.4"/>
+<text x="552.0" y="107" text-anchor="middle" font-size="13" font-weight="600" fill="#222">1B</text>
+<rect x="524" y="132" width="56" height="28" rx="6" fill="#fde2e2" stroke="#c0392b" stroke-width="1.4"/>
+<text x="552.0" y="151" text-anchor="middle" font-size="13" font-weight="600" fill="#222">2B</text>
+<rect x="524" y="176" width="56" height="28" rx="6" fill="#e8eefc" stroke="#5b6fb5" stroke-width="1.4"/>
+<text x="552.0" y="195" text-anchor="middle" font-size="13" font-weight="600" fill="#222">3B</text>
+<rect x="524" y="220" width="56" height="28" rx="6" fill="#e8eefc" stroke="#5b6fb5" stroke-width="1.4"/>
+<text x="552.0" y="239" text-anchor="middle" font-size="13" font-weight="600" fill="#222">SS</text>
+<rect x="524" y="264" width="56" height="28" rx="6" fill="#e8eefc" stroke="#5b6fb5" stroke-width="1.4"/>
+<text x="552.0" y="283" text-anchor="middle" font-size="13" font-weight="600" fill="#222">OF</text>
+<rect x="524" y="308" width="56" height="28" rx="6" fill="#e8eefc" stroke="#5b6fb5" stroke-width="1.4"/>
+<text x="552.0" y="327" text-anchor="middle" font-size="13" font-weight="600" fill="#222">OF</text>
+<rect x="524" y="352" width="56" height="28" rx="6" fill="#e8eefc" stroke="#5b6fb5" stroke-width="1.4"/>
+<text x="552.0" y="371" text-anchor="middle" font-size="13" font-weight="600" fill="#222">OF</text>
+<rect x="524" y="396" width="56" height="28" rx="6" fill="#e8eefc" stroke="#5b6fb5" stroke-width="1.4"/>
+<text x="552.0" y="415" text-anchor="middle" font-size="13" font-weight="600" fill="#222">Util</text>
+<rect x="524" y="440" width="56" height="28" rx="6" fill="#e8eefc" stroke="#5b6fb5" stroke-width="1.4"/>
+<text x="552.0" y="459" text-anchor="middle" font-size="13" font-weight="600" fill="#222">Util</text>
+<rect x="790" y="44" width="150" height="28" rx="6" fill="#f4f4f4" stroke="#888" stroke-width="1.4"/>
+<text x="798" y="63" font-size="13" fill="#222">Moreno</text>
+<text x="932" y="63" text-anchor="end" font-size="11" fill="#666">C</text>
+<rect x="790" y="88" width="150" height="28" rx="6" fill="#f4f4f4" stroke="#888" stroke-width="1.4"/>
+<text x="798" y="107" font-size="13" fill="#222">Schwarber</text>
+<text x="932" y="107" text-anchor="end" font-size="11" fill="#666">1B,OF</text>
+<rect x="790" y="132" width="150" height="28" rx="6" fill="#f4f4f4" stroke="#888" stroke-width="1.4"/>
+<text x="798" y="151" font-size="13" fill="#222">García Jr.</text>
+<text x="932" y="151" text-anchor="end" font-size="11" fill="#666">1B,2B</text>
+<rect x="790" y="176" width="150" height="28" rx="6" fill="#f4f4f4" stroke="#888" stroke-width="1.4"/>
+<text x="798" y="195" font-size="13" fill="#222">Gelof</text>
+<text x="932" y="195" text-anchor="end" font-size="11" fill="#666">2B,3B,OF</text>
+<rect x="790" y="220" width="150" height="28" rx="6" fill="#f4f4f4" stroke="#888" stroke-width="1.4"/>
+<text x="798" y="239" font-size="13" fill="#222">Betts</text>
+<text x="932" y="239" text-anchor="end" font-size="11" fill="#666">SS</text>
+<rect x="790" y="264" width="150" height="28" rx="6" fill="#f4f4f4" stroke="#888" stroke-width="1.4"/>
+<text x="798" y="283" font-size="13" fill="#222">Trout</text>
+<text x="932" y="283" text-anchor="end" font-size="11" fill="#666">OF</text>
+<rect x="790" y="308" width="150" height="28" rx="6" fill="#f4f4f4" stroke="#888" stroke-width="1.4"/>
+<text x="798" y="327" font-size="13" fill="#222">Bauers</text>
+<text x="932" y="327" text-anchor="end" font-size="11" fill="#666">1B,OF</text>
+<rect x="790" y="352" width="150" height="28" rx="6" fill="#f4f4f4" stroke="#888" stroke-width="1.4"/>
+<text x="798" y="371" font-size="13" fill="#222">Hernández</text>
+<text x="932" y="371" text-anchor="end" font-size="11" fill="#666">OF</text>
+<rect x="790" y="396" width="150" height="28" rx="6" fill="#f4f4f4" stroke="#888" stroke-width="1.4"/>
+<text x="798" y="415" font-size="13" fill="#222">McCarthy</text>
+<text x="932" y="415" text-anchor="end" font-size="11" fill="#666">OF</text>
+<rect x="790" y="440" width="150" height="28" rx="6" fill="#f4f4f4" stroke="#888" stroke-width="1.4"/>
+<text x="798" y="459" font-size="13" fill="#222">Jensen</text>
+<text x="932" y="459" text-anchor="end" font-size="11" fill="#666">C</text>
+<rect x="790" y="484" width="150" height="28" rx="6" fill="#fff6d6" stroke="#c9a227" stroke-width="1.4"/>
+<text x="798" y="503" font-size="13" fill="#222">Bichette</text>
+<text x="932" y="503" text-anchor="end" font-size="11" fill="#666">3B,SS</text>
+<rect x="790" y="528" width="150" height="28" rx="6" fill="#fff6d6" stroke="#c9a227" stroke-width="1.4"/>
+<text x="798" y="547" font-size="13" fill="#222">Caglianone</text>
+<text x="932" y="547" text-anchor="end" font-size="11" fill="#666">1B,OF</text>
+<text x="506" y="574" font-size="12" fill="#444">橘:2B ← Gelof (3B→2B) ← Bichette (BN→3B)</text>
+<text x="506" y="590" font-size="12" fill="#444">藍:C ← Jensen (Util→C) ← Caglianone (BN→Util)</text>
+</svg>

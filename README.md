@@ -250,7 +250,7 @@ $$c(p, s) = \mathrm{risk}(p) \times \mathrm{vul}\big(\mathrm{depth}(s, \ell(p))\
   候選人的鎖定時間晚於「$`p`$ 出狀況的消息傳出時間」。這個時間點是**打線公布時**
   ($`\ell(p) - 3\text{h}`$),不是開賽時間;早期版本用開賽時間,會把來得及救援的
   候選人錯誤排除,導致晚場先發者被誤判為不可救援。
-- $`\text{vulnerability}(d) = 5`$ 若 $`d = 0`$,否則 $`1/d`$——邊際效益遞減。
+- $`\mathrm{vul}(d) = 5`$ 若 $`d = 0`$,否則 $`1/d`$——邊際效益遞減。
 
 用 `scipy.optimize.linear_sum_assignment`(匈牙利演算法)求最小成本指派,
 不合格的格子給無限大成本。

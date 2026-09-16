@@ -5,7 +5,8 @@
 > An autonomous agent that guards a Yahoo Fantasy Baseball lineup while its owner
 > sleeps. It reverse-engineers Yahoo's roster form (no official API is available to
 > Taiwan-region accounts), models the daily lineup as an online bipartite-matching
-> problem under partial information, repairs holes with shortest augmenting paths
+> problem under partial information — online bipartite matching with cascading
+> recourse under time-locks — repairs holes with shortest augmenting paths
 > (chain swaps of arbitrary depth), and pre-positions high-risk players with a
 > Hungarian assignment weighted by rescue feasibility. It has run unattended for a
 > full season on GitHub Actions — 3,873 executions, 98.4 % success, 115 verified
@@ -68,9 +69,37 @@ Yahoo Fantasy Baseball 的每日調整制(daily lineup)聯盟中,玩家每天要
 $$\sum_{(p,s)\in M} \mathbb{E}\left[ v(p) \mid \sigma_t \right]$$
 
 其中產值 $`v(p)`$ 以「$`\Pr(p \text{ starts}) \times`$ 棒次代理值 $`\times`$ platoon 折扣」估計。
-這是一個**線上、部分資訊、帶時間鎖定約束的二部圖匹配問題**。
 
-### 1.3 以真實陣容為例
+### 1.3 問題的抽象
+
+把球賽的語彙拿掉,這個專案的核心是:
+
+> **在部分資訊逐步揭露(online / partial information)、具時間不可逆約束
+> (time-lock)與多重資格限制(multi-role eligibility,即二部圖)之下,進行
+> 低擾動的線上資源指派——我們稱之為 *online bipartite matching with cascading
+> recourse*。**
+
+四個成分各自對應文獻中的既有概念,以及本系統的一個設計:
+
+| 成分 | 文獻中的對應 | 在本系統中 |
+|---|---|---|
+| 部分資訊逐步揭露 | online / semi-online 問題:輸入隨時間揭露,決策不能等到全知 | 狀態 $`\sigma_t(p)`$ 在打線公布時才從 TBD 收斂;嚴重度分級(§3.4)決定「什麼資訊足以行動」 |
+| 時間不可逆 | 帶截止期(deadline)的線上問題:過了時點的決策不可撤銷 | 鎖定時間 $`\ell(p)`$;已開打者一律不碰;賽前排位的救援窗口 $`\ell(p) - 3\text{h}`$(§3.3) |
+| 多重資格 | 二部圖匹配 / 指派問題 | 資格關係 $`E`$;補洞 = 求增廣路徑(§3.2),排位 = 最小成本指派(§3.3) |
+| 低擾動 | **recourse**:線上演算法被允許修改過去的決策,但修改量要有界 | 直接對換優先、BFS 取最短增廣路徑(每次修復的擾動 = 路徑長度,最小化)、遲滯門檻(§3.3)、idempotent(§1.5) |
+
+「cascading recourse」是本專案的命名,不是既有術語:它指的是一次修復的 recourse
+不是單一格的重指派,而是**沿著增廣路徑串接的一連串重指派**——每一步都把一名健康
+先發者從一個守位移到另一個,擾動沿資格圖級聯,直到板凳補進來為止;而 BFS 最短
+路徑保證這個級聯是所有可行修復裡最短的。與文獻中「online matching with recourse」
+的差別在於:那類工作通常以總重指派次數為預算、分析競爭比;本系統的 recourse
+是**每次修復的路徑長度**,且由使用者原則(§1.5)要求每次修復都有嚴格淨效益。
+
+這個抽象也說明了 §5 的比較為什麼成立:貪婪法是「recourse = 0」的特例,只能補
+「板凳有直接合格者」的洞;允許級聯 recourse 之後,能補的洞擴大為「資格圖上存在到
+板凳的路徑」的洞,兩者的差距就是 §4 的 17 %。
+
+### 1.4 以真實陣容為例
 
 下圖是使用者某晚的實際陣容(§4 數據的來源之一),抽象成守位資格二部圖。
 左圖:左欄是 10 個先發守位,右欄是 12 名打者(黃底為板凳);實線是目前的佔位
@@ -91,7 +120,7 @@ C  ← Jensen (Util→C) ← Caglianone (BN→Util)
 Gelof 和 Jensen 照樣先發、只是換了守位標籤,兩個洞都被補上。這正是 §3.2 演算法
 在一季裡做了 19 次的事。
 
-### 1.4 兩個設計原則(來自使用者)
+### 1.5 兩個設計原則(來自使用者)
 
 1. **只防守、不升級。** 使用者睡前排的陣容是最佳判斷。系統只在先發者「確定不上場」
    時才動手,對狀態未明的人一律信任睡前決定;絕不主動「優化」。
@@ -101,7 +130,7 @@ Gelof 和 Jensen 照樣先發、只是換了守位標籤,兩個洞都被補上�
 這兩條原則排除了「每次重新解全域最佳化」的作法——那會把睡前的人為判斷洗掉,
 且在雙方都不確定時因雜訊反覆換人。整個系統的決策層都是圍繞著這兩條約束設計的。
 
-### 1.5 為什麼沒有走官方 API
+### 1.6 為什麼沒有走官方 API
 
 Yahoo 有 Fantasy Sports API,但台灣區帳號的開發者後台沒有 Fantasy 權限;
 即使取得,新開發者帳號預設只有 Read,Write 要另外審查。這個收緊也是既有
@@ -212,7 +241,7 @@ $$s_d \to m_1 \to s_{m_1} \to m_2 \to s_{m_2} \to \cdots \to b$$
 - 一輪內多個洞依序處理,每完成一條鏈就套用最終佔位,讓後續的洞看到一致狀態。
 
 **性質。** 每條增廣路徑使「場上有比賽的人數」嚴格 +1,搜尋在有限步內收斂;
-重跑時不存在增廣路徑則不動作,滿足 idempotent(§1.4 原則 2)。替補分數必須
+重跑時不存在增廣路徑則不動作,滿足 idempotent(§1.5 原則 2)。替補分數必須
 **嚴格高於**被換下者(缺陣者分數為 0),排除「用沒比賽的人換沒比賽的人」的
 無意義異動。
 
@@ -235,7 +264,7 @@ OF/Util:
 **問題。** 同一批先發者,「誰佔哪個守位」會影響半夜補得到人的機率。一名 DTD 的
 打者若佔單一守位 3B(板凳沒人吃),他缺陣時洞就留著;若佔 Util(誰都能補),
 就救得回來。睡前應該把高風險的人排到好救援的位置——但這不能改變「誰先發」
-(§1.4 原則 1),只能重貼標籤。
+(§1.5 原則 1),只能重貼標籤。
 
 **分析。** 這是標準的指派問題:$`n`$ 名先發者對 $`n`$ 個守位,每格成本
 
@@ -414,11 +443,11 @@ base 用棒次當打席數的代理變數。
 
 - **開源自動排陣工具。** 幾乎全部建立在官方 API 封裝(`yahoo_fantasy_api` 等)之上,
   作法是每日一次 cron、把「今天有比賽」的人填進空位。隨著 Yahoo 收緊 API 存取
-  (§1.5),這些專案多已無法運作。
+  (§1.6),這些專案多已無法運作。
 - **Yahoo 官方付費功能(Fantasy Plus)的自動排陣。** 仍可用,但其演算法是**貪婪法**:
   對每個守位獨立地在板凳裡找直接合格者,填得進就填,填不進就留著。
 
-貪婪法的失效模式可以在 §1.3 那張真實陣容圖上直接看到:2B 與 C 同時出洞時,
+貪婪法的失效模式可以在 §1.4 那張真實陣容圖上直接看到:2B 與 C 同時出洞時,
 板凳兩人沒有一個直接吃這兩個守位,貪婪法一個洞都補不了;增廣路徑兩個都補得上。
 更一般地說,貪婪法能補的洞是「板凳有直接合格者」的洞,增廣路徑能補的是
 「資格圖上存在到板凳的路徑」的洞——後者嚴格包含前者,而在單一守位(C/2B/SS/3B)

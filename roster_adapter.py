@@ -39,6 +39,7 @@ from lineup_logic import MLBInfo, RosterPlayer, Status
 from mlb_data import (
     GameInfo,
     build_mlb_info,
+    fetch_opener_teams,
     fetch_pitcher_roles,
     fetch_platoon_profiles,
     find_confirmed_anywhere,
@@ -117,6 +118,7 @@ def to_roster_player(
     pitcher_roles: dict[str, str] | None = None,
     platoon_profiles: dict[str, dict] | None = None,
     season: int | None = None,
+    opener_teams: set[str] | None = None,
 ) -> RosterPlayer:
     """單一球員的轉換。games 是 mlb_data.fetch_today_games() 的結果。"""
     pitcher = is_pitcher(yp)
@@ -162,6 +164,17 @@ def to_roster_player(
             info = MLBInfo(Status.TBD, is_pitcher=pitcher,
                            game_start_utc=info.game_start_utc,
                            note=f"MLB 名冊對不到姓名,保守維持現狀")
+        # 防護網二:opener 賽事。該隊掛的 probable 只投 1-2 局時,真正
+        # 吃局數的 bulk 投手不會出現在 probable 名單裡 —— 這時「不是
+        # probable」不足以推論「今天不投」,不能判缺陣(實例:2026-09-24
+        # CLE 的 Cantillo 接在 opener 後面投 4 局 4K 無失分卻被換下)。
+        elif (info.status is Status.CONFIRMED_BENCH and pitcher
+                and mlb_team in (opener_teams or set())):
+            print(f"[警告] {yp.name}({mlb_team})所屬球隊今天派 opener 開局,"
+                  f"bulk 投手不會列在 probable —— 保守處理成 TBD(維持現狀)")
+            info = MLBInfo(Status.TBD, is_pitcher=True,
+                           game_start_utc=info.game_start_utc,
+                           note="球隊派 opener,bulk 投手可能接著上,保守維持現狀")
 
     # --- 第二步:傷兵標記 overlay,官方確認的優先權最高 ---
     if yp.injury_status and yp.injury_status != "DTD":
@@ -243,6 +256,14 @@ def convert_roster(page: RosterPage, games: list[GameInfo]) -> list[RosterPlayer
     退回保守預設(雙資格當 RP、platoon 不折扣)。"""
     season = games[0].game_start_utc.year if games else dt.date.today().year
     overrides = load_player_overrides()
+    # 今天哪些球隊派 opener:那些隊的投手不能用「不是 probable ⇒ 不投」
+    # 來判缺陣,因為吃局數的 bulk 投手根本不會列在 probable 名單裡
+    opener_teams: set[str] = set()
+    if games:
+        try:
+            opener_teams = fetch_opener_teams(games, season)
+        except Exception as e:
+            print(f"[警告] opener 判定失敗({e}),這輪不套 opener 保護")
     # 帶球隊縮寫做同名球員消歧(聯盟裡真的有兩個 Max Muncy)
     dual = [(yp.name, map_team_abbrev(yp.mlb_team) if yp.mlb_team else None)
             for yp in page.players
@@ -299,7 +320,7 @@ def convert_roster(page: RosterPage, games: list[GameInfo]) -> list[RosterPlayer
                 print(f"  platoon 判定: {name}({prof['bat_side'] or '?'}打)"
                       f"對{weak}投 factor={factor}({src})")
 
-    roster = [to_roster_player(yp, games, pitcher_roles, platoon_profiles, season)
+    roster = [to_roster_player(yp, games, pitcher_roles, platoon_profiles, season, opener_teams)
               for yp in page.players]
     # 把「沒有球員的先發位置」也放進名單,讓決策層當成待補的洞處理
     empties = empty_slot_players(page)

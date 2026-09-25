@@ -281,6 +281,81 @@ def fetch_pitcher_roles(players: list[tuple[str, str | None]], season: int) -> d
     return roles
 
 
+# opener 判定:近期「掛先發」時的局數中位數低於這個值,代表他是
+# opener(只投 1-2 局的開局投手)而不是真正的先發。真先發的中位數
+# 通常在 5 局以上,實測 opener 是 1.0,兩者分得很開
+OPENER_MEDIAN_IP = 2.5
+# 判定 opener 時往回看幾場出賽
+RECENT_GAMES_FOR_WORKLOAD = 6
+
+
+def _median(xs: list[float]) -> float:
+    s = sorted(xs)
+    n = len(s)
+    return s[n // 2] if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 2
+
+
+def fetch_opener_teams(games: list[GameInfo], season: int) -> set[str]:
+    """回傳今天『派 opener 上場』的球隊縮寫集合。
+
+    為什麼需要:opener 賽事裡官方 probablePitcher 掛的是只投 1-2 局的
+    開局投手,真正吃局數的 bulk 投手不會出現在 probable 名單裡。若照
+    一般邏輯推論「不是 probable ⇒ 今天不投」,就會把 bulk 投手誤判成
+    缺陣而換下來(實例:2026-09-24 CLE 用 Espino 開局只投 1 局,
+    Cantillo 接著投 4 局 4K 無失分,卻被系統換到板凳)。
+
+    判定方式:查該隊今天的 probable 最近幾次「掛先發」的局數中位數,
+    低於 OPENER_MEDIAN_IP 就是 opener。查不到數據就不算(保持原邏輯)。
+    """
+    # (probable 姓名, 球隊縮寫) —— 球隊用於同名消歧
+    probables: list[tuple[str, str]] = []
+    for g in games:
+        if g.home_probable_pitcher:
+            probables.append((g.home_probable_pitcher, g.home_team))
+        if g.away_probable_pitcher:
+            probables.append((g.away_probable_pitcher, g.away_team))
+    if not probables:
+        return set()
+
+    id_to_team: dict[int, str] = {}
+    for name, team in probables:
+        p = lookup_player(name, season, team)
+        if p:
+            id_to_team[p["id"]] = team
+    if not id_to_team:
+        return set()
+
+    try:
+        resp = requests.get(PEOPLE_URL, params={
+            "personIds": ",".join(str(i) for i in id_to_team),
+            "hydrate": f"stats(group=[pitching],type=[gameLog],season={season})",
+        }, timeout=30)
+        resp.raise_for_status()
+    except Exception as e:
+        print(f"[警告] opener 判定數據查詢失敗({e}),這輪不套 opener 保護")
+        return set()
+
+    openers: set[str] = set()
+    for person in resp.json().get("people", []):
+        stats = person.get("stats", [])
+        splits = stats[0].get("splits", []) if stats else []
+        if not splits:
+            continue
+        recent = sorted(splits, key=lambda s: s.get("date", ""))[-RECENT_GAMES_FOR_WORKLOAD:]
+        start_ips = [float(s["stat"].get("inningsPitched", "0") or 0)
+                     for s in recent if (s["stat"].get("gamesStarted", 0) or 0)]
+        if not start_ips:
+            continue  # 近期沒先發過 —— 判斷不了,維持原邏輯
+        if _median(start_ips) < OPENER_MEDIAN_IP:
+            team = id_to_team.get(person["id"])
+            if team:
+                openers.add(team)
+                print(f"  偵測到 opener: {team} 的 {person.get('fullName')} "
+                      f"(近期先發局數中位數 {_median(start_ips):.1f})"
+                      f" —— 該隊投手一律保守維持現狀")
+    return openers
+
+
 # 聯盟平均「對左投」的打席佔比,platoon 判定的基準線。打者對左投的
 # 打席佔比明顯低於這個值,代表教練有意識地在對左投時不讓他上
 LEAGUE_SHARE_VS_LHP = 0.27

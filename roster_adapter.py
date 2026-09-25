@@ -87,6 +87,14 @@ DTD_INJURY_PRIOR = 0.5
 # 等打線公布、確定他不在裡面(CONFIRMED_BENCH)才會真的換掉。
 INACTIVE_PRIOR = 0.1
 
+# Yahoo 今日預測得分大於這個值,就當作「Yahoo 認為他今天會上場」。
+# 實測語意很乾淨:打線確定沒他的人、球隊沒比賽的人都是 0.00;會上場的
+# 打者 6~11、輪值日的先發投手 15~32、後援投手每天固定 3~5。
+PROJ_PLAYING = 0.01
+# Yahoo 預測 0 分、但官方資訊還沒公布(TBD)時給的先驗。跟 IL/NA 同級:
+# 不換掉他、但也幾乎不會被從板凳拉上先發。
+PROJ_ZERO_PRIOR = 0.1
+
 
 def map_team_abbrev(yahoo_abbrev: str) -> str | None:
     """Yahoo 縮寫轉 MLB 縮寫,對不上回傳 None(呼叫端要警告,不要吞掉)。"""
@@ -175,6 +183,29 @@ def to_roster_player(
             info = MLBInfo(Status.TBD, is_pitcher=True,
                            game_start_utc=info.game_start_utc,
                            note="球隊派 opener,bulk 投手可能接著上,保守維持現狀")
+
+    # --- 第一步之三:Yahoo 今日預測得分當第二資料源 ---
+    # 這是獨立於 MLB 官方名單的另一個「今天會不會上場」訊號,而且實測是
+    # 輪值感知的 —— 它抓得到官方 probable 名單結構上就看不見的 bulk 投手
+    # (2026-09-24 Cantillo:官方沒列他,Yahoo 預測 17.79,實際拿 23.10)。
+    # 兩道都只會「阻止動作」、不會「促成動作」,最壞情況是維持現狀。
+    # 優先權:官方確認 > Yahoo 預測 > 我們的先驗,所以官方已確認先發的
+    # 人不受影響(Yahoo 可能只是還沒更新)。
+    proj = yp.proj_points
+    if proj is not None and info.status is not Status.CONFIRMED_STARTER:
+        if info.status is Status.CONFIRMED_BENCH and proj > PROJ_PLAYING:
+            # 防誤砍:我們判他不上場,但 Yahoo 預測他有分數 —— 兩個資料源
+            # 打架時不要動手
+            print(f"[提醒] {yp.name}: 我們判定不上場,但 Yahoo 預測 {proj} 分,"
+                  f"兩個資料源不一致 —— 保守處理成 TBD(維持現狀)")
+            info = MLBInfo(Status.TBD, is_pitcher=pitcher,
+                           game_start_utc=info.game_start_utc,
+                           note=f"Yahoo 預測 {proj} 分,與我方判定不一致,維持現狀")
+        elif info.status is Status.TBD and proj <= PROJ_PLAYING:
+            # 防白換:官方還沒公布,但 Yahoo 已經認定他今天沒產值 ——
+            # 壓低先驗,讓他不會被從板凳拉上先發(也不急著把他換掉)
+            info.injury_prior = min(info.injury_prior, PROJ_ZERO_PRIOR)
+            info.note = (info.note + " " if info.note else "") + "Yahoo 預測 0 分"
 
     # --- 第二步:傷兵標記 overlay,官方確認的優先權最高 ---
     if yp.injury_status and yp.injury_status != "DTD":

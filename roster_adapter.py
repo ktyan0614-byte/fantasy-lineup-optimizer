@@ -97,8 +97,11 @@ INACTIVE_PRIOR = 0.1
 #         先發」才採信,門檻訂在重疊區之上。
 # 訂太低的後果實測過:所有落選打者都被保護住、該換的人換不掉。
 PROJ_PLAYING = 0.01           # 投手用
-PROJ_BATTER_STARTING = 4.0    # 打者用。落選者實測最高 2.58,使用者整季觀察
-                              # 也是「4 分切得開」,留約 1.4 的餘裕
+# 打者門檻訂 5.0 的兩個理由(使用者整季觀察):
+#   下界安全:就算對上賽揚級的先發投手,只要 Yahoo 預計他先發就一定 > 5
+#   上界必要:明星打者(Aaron Judge 型)即使沒先發,代打期望值仍然不低,
+#             門檻太低會把這種「其實該換掉」的人保護住
+PROJ_BATTER_STARTING = 5.0
 # Yahoo 預測 0 分、但官方資訊還沒公布(TBD)時給的先驗。跟 IL/NA 同級:
 # 不換掉他、但也幾乎不會被從板凳拉上先發。
 PROJ_ZERO_PRIOR = 0.1
@@ -211,11 +214,16 @@ def to_roster_player(
             info = MLBInfo(Status.TBD, is_pitcher=pitcher,
                            game_start_utc=info.game_start_utc,
                            note=f"Yahoo 預測 {proj} 分,與我方判定不一致,維持現狀")
-        elif info.status is Status.TBD and proj <= PROJ_PLAYING:
-            # 防白換:官方還沒公布,但 Yahoo 已經認定他今天沒產值 ——
-            # 壓低先驗,讓他不會被從板凳拉上先發(也不急著把他換掉)
+        elif info.status is Status.TBD and proj <= playing_threshold:
+            # 高風險觀察:官方打線還沒公布,而 Yahoo 認為他今天沒有先發的
+            # 產值(打者落在代打期望值區間、投手則是 0)。這**不是換掉他的
+            # 理由** —— TBD 本來就不會觸發 MUST_REPLACE,要等打線公布確定
+            # 他不在才換。這裡做的是把他標成高風險:
+            #   1. 賽前排位會把他移到板凳深度大、好替換的位置
+            #   2. 分數壓低,不會被從板凳拉上先發
+            # 語意與 IL/NA 的 INACTIVE_PRIOR 一致。
             info.injury_prior = min(info.injury_prior, PROJ_ZERO_PRIOR)
-            info.note = (info.note + " " if info.note else "") + "Yahoo 預測 0 分"
+            info.note = (info.note + " " if info.note else "") +                 f"Yahoo 預測 {proj} 分(高風險觀察)"
 
     # --- 第二步:傷兵標記 overlay,官方確認的優先權最高 ---
     if yp.injury_status and yp.injury_status != "DTD":

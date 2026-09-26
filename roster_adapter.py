@@ -87,10 +87,17 @@ DTD_INJURY_PRIOR = 0.5
 # 等打線公布、確定他不在裡面(CONFIRMED_BENCH)才會真的換掉。
 INACTIVE_PRIOR = 0.1
 
-# Yahoo 今日預測得分大於這個值,就當作「Yahoo 認為他今天會上場」。
-# 實測語意很乾淨:打線確定沒他的人、球隊沒比賽的人都是 0.00;會上場的
-# 打者 6~11、輪值日的先發投手 15~32、後援投手每天固定 3~5。
-PROJ_PLAYING = 0.01
+# Yahoo 今日預測得分的門檻。**投手與打者要分開**,因為兩者的訊號品質
+# 差很多(2026-09-26 實測):
+#   投手:落選者一律恰好 0.00,輪值日的先發 15~32 —— 分得極開,
+#         任何非 0 都代表「Yahoo 認為他今天會投」(bulk 投手就是這樣抓到的)
+#   打者:落選者 Yahoo 仍會給 1~3 分的代打期望值(實例:Cal Raleigh 官方
+#         確定不先發卻有 2.58),而先發者最低可到 1.16(雙重賽只打一場)。
+#         兩者重疊,低分區完全無法分辨 —— 所以打者要求「Yahoo 明確認為他
+#         先發」才採信,門檻訂在重疊區之上。
+# 訂太低的後果實測過:所有落選打者都被保護住、該換的人換不掉。
+PROJ_PLAYING = 0.01           # 投手用
+PROJ_BATTER_STARTING = 5.0    # 打者用(落選者實測最高 2.58)
 # Yahoo 預測 0 分、但官方資訊還沒公布(TBD)時給的先驗。跟 IL/NA 同級:
 # 不換掉他、但也幾乎不會被從板凳拉上先發。
 PROJ_ZERO_PRIOR = 0.1
@@ -193,9 +200,11 @@ def to_roster_player(
     # 人不受影響(Yahoo 可能只是還沒更新)。
     proj = yp.proj_points
     if proj is not None and info.status is not Status.CONFIRMED_STARTER:
-        if info.status is Status.CONFIRMED_BENCH and proj > PROJ_PLAYING:
-            # 防誤砍:我們判他不上場,但 Yahoo 預測他有分數 —— 兩個資料源
-            # 打架時不要動手
+        # 打者的低分區是代打期望值、不是「會先發」,所以門檻高得多
+        playing_threshold = PROJ_PLAYING if pitcher else PROJ_BATTER_STARTING
+        if info.status is Status.CONFIRMED_BENCH and proj > playing_threshold:
+            # 防誤砍:我們判他不上場,但 Yahoo 明確認為他會上場 —— 兩個
+            # 資料源打架時不要動手
             print(f"[提醒] {yp.name}: 我們判定不上場,但 Yahoo 預測 {proj} 分,"
                   f"兩個資料源不一致 —— 保守處理成 TBD(維持現狀)")
             info = MLBInfo(Status.TBD, is_pitcher=pitcher,

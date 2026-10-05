@@ -60,6 +60,11 @@ class MLBInfo:
     opposing_pitcher_hand: Optional[str] = None   # 對方先發投手左右手,通常比打線更早公布
     platoon_split_ratio: float = 1.0    # 同側對戰時的產值折扣,例如對同側投手 wOBA 只有異側的 0.7 倍就填 0.7
 
+    # 先發後的期望產值(直接給分數,例如 Yahoo 的今日預測 Fan Pts)。
+    # 只有 NBA 會設;None(MLB 一律如此)時 score() 照舊用棒次代理產值,
+    # 行為與這個欄位出現之前完全相同。
+    expected_points: Optional[float] = None
+
 
 @dataclass
 class RosterPlayer:
@@ -220,6 +225,10 @@ def score(player: RosterPlayer) -> float:
         return PINCH_HIT_SCORE
 
     p = prob_starts(player)
+
+    if info.expected_points is not None:
+        # 有直接的期望產值就不用棒次代理(NBA:用 Yahoo 預測分數)
+        return p * info.expected_points
 
     base = 10.0
     if not info.is_pitcher:

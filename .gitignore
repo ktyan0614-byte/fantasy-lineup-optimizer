@@ -8,3 +8,7 @@ desktop.ini
 
 # Docker 版的環境變數檔(含隊伍網址)
 .env
+
+# 預約 add/drop 的本機測試檔
+reservations.json*
+reserve_last_response.txt

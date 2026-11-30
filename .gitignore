@@ -5,3 +5,6 @@ oauth2.json
 __pycache__/
 *.pyc
 desktop.ini
+
+# Docker 版的環境變數檔(含隊伍網址)
+.env

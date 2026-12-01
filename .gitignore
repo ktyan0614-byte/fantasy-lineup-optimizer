@@ -12,3 +12,5 @@ desktop.ini
 # 預約 add/drop 的本機測試檔
 reservations.json*
 reserve_last_response.txt
+il_watch.json*
+drop_log.json*

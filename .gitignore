@@ -16,3 +16,5 @@ il_watch.json*
 drop_log.json*
 events.jsonl*
 PAUSE
+preferences.json*
+pref_shadow.json*

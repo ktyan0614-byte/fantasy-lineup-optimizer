@@ -14,3 +14,5 @@ reservations.json*
 reserve_last_response.txt
 il_watch.json*
 drop_log.json*
+events.jsonl*
+PAUSE

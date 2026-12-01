@@ -29,7 +29,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
-from lineup_logic import RosterPlayer, Status, matchup_multiplier
+from .lineup_logic import RosterPlayer, Status, matchup_multiplier
 
 
 INFEASIBLE_COST = 1e6  # 守備資格不符時的懲罰值,大到不可能被演算法選中
@@ -210,7 +210,7 @@ def optimal_slot_allocation(
 # ---------------------------------------------------------------------------
 
 if __name__ == "__main__":
-    from lineup_logic import MLBInfo, Status
+    from .lineup_logic import MLBInfo, Status
 
     def game(hour_utc: int) -> dt.datetime:
         return dt.datetime(2026, 7, 1, 0, 0, tzinfo=dt.timezone.utc) + dt.timedelta(hours=hour_utc)

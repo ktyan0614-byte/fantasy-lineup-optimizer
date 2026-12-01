@@ -35,8 +35,8 @@ import datetime as dt
 import json
 from pathlib import Path
 
-from lineup_logic import MLBInfo, RosterPlayer, Status
-from mlb_data import (
+from .lineup_logic import MLBInfo, RosterPlayer, Status
+from .mlb_data import (
     GameInfo,
     build_mlb_info,
     fetch_opener_teams,
@@ -48,7 +48,7 @@ from mlb_data import (
     probable_pitcher_hand,
     team_games_today,
 )
-from yahoo_client import RosterPage, YahooRosterPlayer
+from .yahoo_types import RosterPage, YahooRosterPlayer
 
 # Yahoo 縮寫 → MLB Stats API abbreviation 的別名表。
 # 2026 實測 Yahoo 現行縮寫與 MLB API 一致,這張表處理的是 Yahoo

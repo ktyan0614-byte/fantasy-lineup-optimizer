@@ -1,20 +1,6 @@
-# 登入憑證,絕對不能進 repo —— CI 上是從 GitHub Secret 寫出來的
-cookies.json
-oauth2.json
-
 __pycache__/
 *.pyc
-desktop.ini
-
-# Docker 版的環境變數檔(含隊伍網址)
-.env
-
-# 預約 add/drop 的本機測試檔
-reservations.json*
-reserve_last_response.txt
-il_watch.json*
-drop_log.json*
-events.jsonl*
-PAUSE
-preferences.json*
-pref_shadow.json*
+.venv/
+demo-data/
+*.tmp
+*.lock

@@ -1,25 +1,37 @@
 # Fantasy Lineup Optimizer
 
-**Yahoo Fantasy Baseball 自動排陣系統:在資訊逐步揭露的環境下做線上決策的代理程式**
+**Fantasy Baseball 自動排陣代理程式的技術報告**:在資訊逐步揭露、開賽即鎖定的環境下做線上決策。
+主體是 MLB 版的問題定義、系統設計、遇到的問題與解法、一季運行數據與比較;最後一節說明延伸到 NBA 與家用伺服器階段的設計。
+本 repo 只收錄決策邏輯與測試(`lineupbot/mlb/` 為 MLB 版、`lineupbot/solver/`、`lineupbot/flows/` 為 NBA 版),
+不含對網站的讀寫、部署設定與原始運行紀錄。
 
-> An autonomous agent that guards a Yahoo Fantasy Baseball lineup while its owner
-> sleeps. It reverse-engineers Yahoo's roster form (no official API is available to
-> Taiwan-region accounts), models the daily lineup as an online bipartite-matching
-> problem under partial information — online bipartite matching with cascading
-> recourse under time-locks — repairs holes with shortest augmenting paths
-> (chain swaps of arbitrary depth), and pre-positions high-risk players with a
-> Hungarian assignment weighted by rescue feasibility. It has run unattended for a
-> full season on GitHub Actions — 3,873 executions, 98.4 % success, 115 verified
-> lineup repairs, reaching **97.2 % of the clairvoyant optimum** on an 18-day
-> replay (a greedy has-a-game-today baseline reaches 89.8 %). 85 % of the repairs
-> replaced a player whose team *did* play that day
-> — invisible to Yahoo's own "Start Active Players", which only checks for a game
-> and runs once before first pitch — and 17 % required a chain swap no one-hop
-> tool could have made.
+> An autonomous agent that guards a daily fantasy baseball lineup while its owner sleeps. It models the daily lineup
+> as online bipartite matching under partial information and time-locks, repairs holes with shortest augmenting paths
+> (chain swaps of arbitrary depth), and pre-positions high-risk players with a Hungarian assignment weighted by rescue
+> feasibility. Over a full season on GitHub Actions: 3,873 runs, 98.4 % success, 115 verified repairs, and 97.2 % of the
+> clairvoyant optimum on an 18-day replay (a has-a-game baseline reaches 89.8 %). The NBA extension adds irreversible
+> actions (add/drop, IL activation) on a home server, guarded by idempotent state machines and a drop circuit breaker.
 
-本文件是專案的技術報告:問題定義、系統設計、遇到的每一個問題與對應的解法、
-一季實際運行的數據,以及與現有工具的比較。安裝與使用說明另見
-[docs/安裝指南.md](docs/安裝指南.md);模組層級的交接文件見 [CLAUDE.md](CLAUDE.md)。
+## 摘要
+
+**問題。** 每日調整制的 fantasy baseball 聯盟裡,只有「佔先發守位、且當天真的上場」的球員計分;官方打線約在
+開賽前 3 小時公布,開賽即鎖定。對台灣使用者,這個唯一能反應的窗口落在睡眠時段——睡前排好的陣容若有人臨時
+不上場,那一格整晚就是 0 分。
+
+**方法。** 把每日陣容建模為守位資格的二部圖匹配,資訊隨時間揭露、球員開賽即鎖定(§1.2–1.3)。套用經典演算法
+並加以評估:以嚴重度分級決定「什麼資訊足以行動」(§3.4);缺陣時以 BFS 最短**增廣路徑**補洞,允許借健康先發
+者搭橋、任意深度的連鎖換位(Berge 定理;§3.2);賽前以救援可行性加權的**匈牙利指派**重排高風險球員的守位,
+並以遲滯門檻避免來回微調(§3.3)。系統在 GitHub Actions 上無人值守執行,每次送出後重讀驗證(§3.1、§3.7)。
+
+**主要結果(在此樣本下:單一聯盟、單季、兩支球隊)。** 2026-07-07 至 09-15 共 3,873 次執行、成功率 98.4 %、
+115 筆經寫後讀驗證的換人,其中 17 % 需要連鎖換位、85 % 的被換下者所屬球隊當天有比賽(§4)。在 18 個歷史賽程
+日的重放中,本系統達到全知最佳的 0.972,只做直接對換為 0.949,只看球隊有無比賽且賽前跑一次為 0.898(§5.2);
+依 §5.1 的分析,剩下的差距來自時間鎖定。樣本小、聯盟單一,結果不應推論為一般性結論(§6)。
+
+**我的貢獻。** 問題建模(把排陣形式化為時間鎖定下的線上匹配);演算法的選擇、實作與驗證(增廣路徑補洞、
+匈牙利排位、嚴重度分級、姓名實體解析);評估設計(以獨立於系統判定的出賽紀錄為地面真相的重放與競爭比);
+系統實作與一季無人值守部署,以及 NBA 版延伸(文末「延伸」一節)。§1.5 的兩條設計原則來自使用者。演算法本身都是經典方法,本專案的工作在於把它們套用到這個問題並加以評估。設計與實作過程使用了
+AI 程式助理(見文末)。
 
 ---
 
@@ -125,7 +137,8 @@ C  ← Jensen (Util→C) ← Caglianone (BN→Util)
 ```
 
 Gelof 和 Jensen 照樣先發、只是換了守位標籤,兩個洞都被補上。這正是 §3.2 演算法
-在一季裡做了 19 次的事。
+在一季裡做了 19 次的事。(程式逐洞處理;以本例重現時,兩個洞是在相隔 15 分鐘的兩輪檢查中補上,
+第二個洞用的是另一條三段鏈,與上圖略有不同。)
 
 ### 1.5 兩個設計原則(來自使用者)
 
@@ -139,12 +152,9 @@ Gelof 和 Jensen 照樣先發、只是換了守位標籤,兩個洞都被補上�
 
 ### 1.6 為什麼沒有走官方 API
 
-Yahoo 有 Fantasy Sports API,但台灣區帳號的開發者後台沒有 Fantasy 權限;
-即使取得,新開發者帳號預設只有 Read,Write 要另外審查。這個收緊也是既有
-開源排陣工具(多建立在 `yahoo_fantasy_api` 等官方 API 封裝之上)近年陸續失效
-的原因——API 的門關上了,工具就跟著停擺。因此整個系統以使用者自己的登入 session
-模擬瀏覽器操作(§3.1):它依賴的是 Yahoo 的**網頁**,只要人能用瀏覽器排陣,
-它就能運作。
+Fantasy 平台雖有官方 API,但作者所在地區的帳號無法取得所需的寫入權限。這個收緊也是既有開源排陣工具
+(多建立在官方 API 封裝之上)近年陸續失效的原因——API 的門關上了,工具就跟著停擺。因此本系統以使用者
+自己的登入 session 與網頁互動(§3.1):只要人能用瀏覽器排陣,它就能運作。
 
 ---
 
@@ -157,11 +167,11 @@ flowchart LR
         GS[GitHub schedule<br/>每日備援] --> GH
     end
     subgraph 資料源
-        Y[(Fantasy 網站 陣容頁)]
+        Y[(Fantasy 網站<br/>陣容頁)]
         M[(MLB Stats API<br/>賽程/打線/球員)]
     end
     GH --> R[run_bot.py]
-    R --> YC[網站互動層]
+    R --> YC[網站互動層<br/>讀取陣容·送出異動]
     R --> MD[mlb_data<br/>賽程·打線·球員目錄]
     YC <--> Y
     MD <--> M
@@ -403,20 +413,19 @@ base 用棒次當打席數的代理變數。
 舊的才是正確語意。學到的判別法:**step 數為 0 的失敗是基礎設施問題,不是程式 bug。**
 
 **事故二:空位誤判(2026-08-05)。** 加入「空的先發位置自動補人」功能後,某夜
-6:45 起連續失敗。原因是已開打的球員與真正的空位在 HTML 中結構相同(都沒有
-**寫後讀驗證(§3.1)抓到不一致並回報失敗**——陣容沒有被錯亂。修正為同時要求
-「沒有對應的球員」。這次事故的 11 個事件以「⚠ 驗證未通過」標記保留在歷史中。
+6:45 起連續失敗。原因是已開打的球員與真正的空位在頁面上的表面結構相同,偵測把所有鎖定
+球員的位置誤判為空位、嘗試移人。伺服器回成功但沒有套用,**寫後讀驗證(§3.1)抓到不一致並回報
+失敗**——陣容沒有被錯亂。修正為同時要求「沒有對應的球員」。這次事故的 11 個事件以「⚠ 驗證未通過」標記保留在歷史中。
 
 **告警。** 執行失敗自動開 `bot-alert` issue(即時 email);已有未關閉的不重複開,
 關閉後重新武裝。睡前另有一次 session 健檢。
 
 ### 3.8 安全與隱私
 
-- 登入 cookie 與球隊網址只存在 GitHub Secrets;程式碼與所有輸出不含真實聯盟 ID
+- 登入憑證與球隊網址只存在 GitHub Secrets;程式碼與所有輸出不含真實聯盟 ID
   (隊伍以「隊伍1/隊伍2」標示)。球隊網址刻意用 Secret 而非 Variable:GitHub 只在
   log 中遮罩 Secret。
-  請求時輪換它們——因此「自動續期」在技術上不可行;session 失效是伺服器端撤銷,
-  只能靠健檢 + 告警 + 人工重新匯出。
+- session 失效無法由程式自動延續,只能靠睡前健檢 + 告警 + 使用者重新登入更新憑證。
 - 觸發用 PAT 為 fine-grained、僅此 repo、僅 Actions 讀寫、90 天到期。
 - 依賴全部釘死版本。
 
@@ -489,6 +498,8 @@ encode 的正是這個決定差距的量。
 - 再加上任意深度增廣路徑與賽前排位:**+5 格**
 - 仍差全知最佳 **6 格** —— 依 §5.1,這 6 格全部是時間鎖定造成的,不是演算法選錯
 
+![§5.2 經驗競爭比](docs/competitive_ratio.svg)
+
 換句話說,全知最佳與最簡單策略之間有 22 格的差距,本系統補上了其中 16 格
 (**73 %**),而剩下的 6 格在這個資訊結構下是不可達的。
 
@@ -546,7 +557,7 @@ encode 的正是這個決定差距的量。
 
   這個限制的一個具體表現是**「剛性/彈性格位反置」**:已鎖定的球員佔著彈性格
   (Util),而仍未定的球員困在剛性格(OF)——彈性被凍結在不再需要它的人身上。
-  實測([tools/replay_inversion.py](tools/replay_inversion.py),18 個賽程日):
+  實測(`tools/replay_inversion.py`,18 個賽程日):
 
   | | 全知最佳 | 現狀 | 加鎖定時間 tie-break | 再加每檢查點重排 |
   |---|---:|---:|---:|---:|
@@ -606,15 +617,64 @@ encode 的正是這個決定差距的量。
   決策(不寫入)。
 - 真實寫入測試手法:故意把無比賽的人排上先發,跑正式模式觀察系統修回來並通過
   寫後讀驗證。
-- **反置診斷** [tools/replay_inversion.py](tools/replay_inversion.py):量測「彈性
+- **反置診斷** `tools/replay_inversion.py`:量測「彈性
   格被鎖定者凍結」的發生頻率,並比較兩種修法對競爭比的影響(§6)。
-- **重放框架** [tools/replay_competitive.py](tools/replay_competitive.py):對歷史
+- **重放框架** `tools/replay_competitive.py`:對歷史
   賽程日做 15 分鐘檢查點的離散事件模擬(依「打線在開賽前 3 小時公布」重建當下
   的資訊狀態),同時跑全知最佳與三個策略並輸出經驗競爭比(§5.2)。地面真相取自
   MLB gameLog,不依賴系統自己的判定。
 - 每次雲端執行的完整決策表(球員、狀態、嚴重度、分數、動作)寫入 GitHub Actions
-  Job Summary;真實異動寫入 [swap_history.md](swap_history.md)(固定大小 queue,
+  Job Summary;真實異動寫入 `swap_history.md`(固定大小 queue,
   保留最近 60 筆)。
+
+---
+
+---
+
+## 延伸:NBA 版與伺服器階段
+
+MLB 版之後,同一套決策核心延伸到 Yahoo Fantasy NBA。兩者的瓶頸不同:
+
+| | MLB | NBA |
+|---|---|---|
+| 資訊何時揭露 | 官方打線約在開賽前 3 小時公布;先發投手前一天公布 | 傷病徽章(O / Q / GTD…)全天變動,常到開賽前才定案 |
+| 主要瓶頸 | 情報時機:誰今天真的先發 | 賽程 × 名單人數:當天沒比賽的格位換位置救不回來 |
+| 需要的動作 | 換守位(可逆) | 換守位 **+ add/drop、IL 進出(不可逆)** |
+
+不可逆的動作需要「事先授權、有狀態、分鐘級反應」,因此 NBA 版從 GitHub Actions 搬到常駐的家用伺服器
+(Docker,每 10 分鐘一輪,狀態存在掛載的資料夾),並加上手機可用的管理網頁。
+
+```mermaid
+flowchart LR
+    T[每 10 分鐘] --> P{PAUSE?}
+    P -->|否| W[IL 主力歸隊]
+    W --> L[排陣:補洞 / 偏好順位]
+    L --> R[預約 add/drop]
+    W & R --> S[("狀態檔:pending → submitting →<br/>done / failed / review")]
+    W & R --> B[滾動 24 小時 drop 熔斷]
+    UI[管理網頁] -->|事先授權| S
+```
+
+伺服器階段新增的能力(決策邏輯在 `lineupbot/solver/`、`lineupbot/flows/`):
+
+- **預約 add/drop**:球員 waiver 期結束、沒人申請變成自由球員時,不花 waiver 順位直接撿進來,同一筆交易
+  drop 指定的人。兩道彼此獨立的檢查確保絕不送出 waiver claim:球員狀態必須明確是自由球員,
+  而且送出前再確認這筆交易的類型不是 claim。
+- **IL 主力歸隊**:網站沒有「drop + 從 IL 啟用」的單一交易,所以 drop 前先在複本上模擬整張陣容
+  (格位數、守位資格、板凳不超額),不合法的人選直接跳過;drop 前、啟用前都用當下時間確認雙方未開賽;
+  啟用失敗重試一次仍失敗就交給人工(`review`),不會再丟第二個人。觸發條件:主力完全沒有傷病徽章。
+- **上場偏好順位**:先最大化上場人數,人數相同再依使用者排的順位。第 k 名權重 2^(n−k),因為
+  2^(n−1) 大於其後所有權重的總和,加總最大化即字典序最佳,一次 `linear_sum_assignment` 解完
+  (測試以隨機陣容與暴力窮舉對照)。預設只跑影子模式,使用者確認後才開啟,可一鍵退回。
+- **掛 O 的先發**:只在開賽前 1 小時內換成當天沒比賽的人,保住格位不被鎖死,又不誤換當天升級的人。
+
+安全與冪等的設計重點:
+
+- 狀態機在送出**前**先寫入 `submitting` 並記入熔斷帳本;中斷後下一輪絕不重送,只重讀陣容判斷結果。
+- 滾動 24 小時內自動 drop 最多 2 人;`PAUSE` 檔案一放,所有會送出變更的動作都停止。
+- 管理網頁(手機優先,拖拉排序順位與預備名單):身分由反向代理的 `Tailscale-User-Login` 判斷;
+  寫入只收 POST + JSON、`Origin` 必須等於 `Host`、要帶頁面內嵌的隨機 token;授權 drop 的操作
+  需要二次確認並勾選「了解不可逆」。
 
 ---
 
@@ -630,3 +690,5 @@ This is a personal automation tool, not affiliated with or endorsed by Yahoo.
 It accesses only data the user is already authorized to access, using the
 user's own session, but may nonetheless conflict with Yahoo's Terms of
 Service regarding automated access. Use at your own risk.
+
+本專案在設計、實作與測試中使用了 AI 程式助理(Claude),commit 訊息有 `Co-Authored-By` 標註;需求、決策與實戰驗證由作者負責。

@@ -1,8 +1,3 @@
-# Versions pinned (not >=) as a supply-chain safeguard: an open lower
-# bound lets pip pull the latest release of a dependency, and a malicious
-# new version would run alongside the Yahoo session cookie in the CI env.
-# Pinning freezes a verified, auditable set. Bump manually and re-test.
-requests==2.32.3
-beautifulsoup4==4.12.3
-numpy==2.0.2
+numpy==2.2.6
 scipy==1.14.1
+requests==2.32.3

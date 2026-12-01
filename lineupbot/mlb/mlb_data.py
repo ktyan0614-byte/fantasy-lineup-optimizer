@@ -19,7 +19,7 @@ from dataclasses import dataclass
 
 import requests
 
-from lineup_logic import MLBInfo, Status
+from .lineup_logic import MLBInfo, Status
 
 SCHEDULE_URL = "https://statsapi.mlb.com/api/v1/schedule"
 PLAYERS_URL = "https://statsapi.mlb.com/api/v1/sports/1/players"
